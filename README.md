@@ -1283,3 +1283,30 @@ stamp=$(TZ=Asia/Shanghai date +%Y%m%d_%H%M%S)
 out="outputs/skillopt_triviaqa_deepseek-v4.1-flash-1017-huoshan_L-sfc_${stamp}_v62_single_edits_dev"
 .venv/bin/python -B -u -m skillopt_evolution.triviaqa_v62_edits --source "$src" --out "$out"
 ```
+
+### TriviaQA v62 与 v22 单条编辑的配对 test（2026-11-29，北京时间）
+
+00:06:43 在 CPU 启动，运行提交 `b62ef80`。两份 dev 均为 178/200 的冻结文本分别重新回答固定的 1,000 道 test 题。两组均成功作答 1,000 次。实际发送的每份用户提示均与原始 test 归档一致，两组系统提示仅 skill 文本有差别。沿用 dev 分析的五组题面规则，另按原始 v0 答卷划分初始对错。
+
+| 分组 | 题数 | v62 正确 | v22 编辑正确 | 仅 v62 对 | 仅 v22 编辑对 |
+|---|---:|---:|---:|---:|---:|
+| 全体 | 1000 | 893 | 890 | 12 | 9 |
+| 明确问类型、种类、共同类别 | 25 | 21 | 22 | 0 | 1 |
+| Where 或明确问城市、国家等位置 | 136 | 129 | 128 | 2 | 1 |
+| Who / Whom / Whose 开头 | 116 | 108 | 108 | 0 | 0 |
+| 明确问数量、日期等 | 35 | 27 | 27 | 0 | 0 |
+| 其余问法 | 688 | 608 | 605 | 10 | 7 |
+| 初始 v0 答错 | 171 | 73 | 71 | 8 | 6 |
+| 初始 v0 答对 | 829 | 820 | 819 | 4 | 3 |
+
+v62 的整体 EM 为 89.3%，v22 编辑为 89.0%。五种问法等权宏平均 EM 分别为 87.49% 和 88.06%。CPU 结果目录为 `/mnt/sdd3/xuancheng/code/github/SkillOpt/outputs/skillopt_triviaqa_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261129_000643_v62_v22_paired_test`，两份逐题答卷分别在 `v62/results.jsonl` 和 `v22_edit2/results.jsonl`。根目录的 `summary.json` 包含各组的正确数和仅一方答对的题号。tmux socket 为 `trivia-evo2-20261126_170926`，会话为 `v62-v22-test-20261129_000643`。
+
+在已配置相同凭据的 CPU 仓库中复现：
+
+```bash
+cd /mnt/sdd3/xuancheng/code/github/SkillOpt
+dev=outputs/skillopt_triviaqa_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261128_225731_v62_single_edits_dev
+stamp=$(TZ=Asia/Shanghai date +%Y%m%d_%H%M%S)
+out="outputs/skillopt_triviaqa_deepseek-v4.1-flash-1017-huoshan_L-sfc_${stamp}_v62_v22_paired_test"
+.venv/bin/python -B -u -m scripts.evolution_test.triviaqa_v62_pair --dev-run "$dev" --out "$out"
+```
