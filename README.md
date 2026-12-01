@@ -1431,3 +1431,58 @@ tmux -L "$session" list-panes -t "$session:searchqa" -F '#{session_name} #{windo
 ```
 
 备份时复制表内整个目录。启动后即可查 `manifest.json`（提交、模型和数据指纹）、`effective_config.yaml`、`train_dev_llm.jsonl` 和 `train_dev_embedding.jsonl`。训练结束后，`delivery.json` 记录 dev 得分最高的 epoch 末 checkpoint（同分取较早者）及其 SHA-256；随后仅对其运行一次 1,400 题 test。最终 EM、F1、失败数为根目录 `summary.json` 的 `test.em`、`test.f1`、`test.failed`，逐题结果在 `test/results.jsonl`。成本分账在 `phase_token_usage.json`，训练＋dev 的 LLM 和 embedding 用量分别取 `train_dev.llm.total_tokens`、`train_dev.embedding.total_tokens`，最终 test 的 LLM 用量取 `test.llm.total_tokens`。
+
+## SkillEvoReg SearchQA 对照：原版与温和＋激进早停 p=0.5（2026-12-01）
+
+北京时间 20:49:27 在 CPU 单独启动了 `rho050`，与 19:51:50 启动的原版并行。此次正式对照只有这两组。两者均从初始 skill 开始，使用相同的 400/200/1,400 划分、DeepSeek 模型、BGE-M3 和 24 个答题 worker；两种 LLM 角色的输出上限都是 131072。早停组只使用本次运行自己的 dev 历史，每 4 道题检查一次候选（每题两遍）。训练预算 80 步，`p=0.5` 从第 40 步起允许停训，还需满足连续 3 步累计进展为零的条件。
+
+| 正式运行 | CPU 源码目录（启动时提交） | tmux socket 与会话同名，窗口均为 `searchqa` | 已核实的 CPU 结果目录（备份整个目录） |
+|---|---|---|---|
+| 原版 `--full` | `/mnt/sdd3/xuancheng/code/github/SkillEvoReg`（`52c038a3dd281fe7087a2425e07abe620353d9cb`） | `searchqa-skillevoreg-full-20261201_195150` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillevoreg_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261201_195150_513805_original` |
+| 温和＋激进 `p=0.5` | `/mnt/sdd3/xuancheng/code/github/SkillEvoReg-earlystop`（`623a2df7e00fcace533203af8cc9d851cde27511`） | `searchqa-skillevoreg-rho050-20261201_204927` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillevoreg_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261201_204927_303995_rho050` |
+
+### 本次 p=0.5 的启动命令
+
+在 Mac 执行 `ssh cpu`，在 CPU shell 导出 `OPENAI_COMPATIBLE_API_KEY` 和 `EMBEDDING_API_KEY` 后执行下面的命令。本次复用了原版同一组凭证，新的 tmux socket 从启动环境继承它们。模型名、运行时间戳和模式由入口写入新结果目录名。
+
+```bash
+set -eu
+umask 077
+: "${OPENAI_COMPATIBLE_API_KEY:?Export the DeepSeek gateway key}"
+: "${EMBEDDING_API_KEY:?Export the SiliconFlow key}"
+export OPENAI_COMPATIBLE_BASE_URL='https://tokenhub.sensetime.com/v1'
+export OPENAI_COMPATIBLE_MODEL='deepseek-v4.1-flash-1017/huoshan_L/sfc'
+export OPTIMIZER_OPENAI_COMPATIBLE_MAX_TOKENS=131072
+export TARGET_OPENAI_COMPATIBLE_MAX_TOKENS=131072
+export SKILLOPT_WORKERS=24
+export EMBEDDING_BASE_URL='https://api.siliconflow.cn/v1/embeddings'
+export EMBEDDING_MODEL='BAAI/bge-m3'
+
+repo=/mnt/sdd3/xuancheng/code/github/SkillEvoReg-earlystop
+stamp=$(TZ=Asia/Shanghai date +%Y%m%d_%H%M%S)
+session="searchqa-skillevoreg-rho050-$stamp"
+tmux -L "$session" new-session -d -s "$session" -n searchqa -c "$repo" \
+  'umask 077 && exec .venv/bin/python -Bu scripts/run_searchqa_fixed.py --full --early-stop rho050'
+tmux -L "$session" set-option -w -t "$session:searchqa" remain-on-exit on
+tmux -L "$session" list-panes -t "$session:searchqa" -F '#{session_name} #{window_name} pid=#{pane_pid} dead=#{pane_dead}'
+```
+
+`manifest.json` 和 `effective_config.yaml` 可核实提交、数据和开关。根目录 `summary.json` 的 `steps`、`train_early_stop.stopped`、`screening_summary.omitted_candidate_requests` 分别给出实跑步数、是否触发训练早停、第一层少做的候选题次。最终选中的版本见 `delivery.json`。训练结束后仅测一次 1,400 道 test，逐题结果见 `test/results.jsonl`，EM/F1 见 `summary.json` 的 `test.em`、`test.f1`。训练＋dev 的 LLM 成本与 embedding 成本分别取 `phase_token_usage.json` 的 `train_dev.llm.total_tokens`、`train_dev.embedding.total_tokens`，最终 test 的 LLM 成本取 `test.llm.total_tokens`。
+
+### 两个代码目录的关系，以及以后如何统一
+
+两个检出的 Git remote 都是 `git@github.com:koenshen/SkillEvoReg.git`。`623a2df` 是 `52c038a` 的直接后继。原版已在旧提交上启动，训练结束后还会从其工作目录启动最终 test 子进程，因此这次保留原目录的旧提交，通过 Git 将同一仓库检出到 `SkillEvoReg-earlystop` 运行新配置。新版单个检出已支持用开关选择四种模式。只传 `--full` 时，两版正常从头训练的 80 步配置、双遍完整 dev、候选接受规则、epoch 选优和单次最终 test 相同。精确复查历史实验请使用上表对应的提交；新版的 checkpoint 写入和断点恢复有工程改动。
+
+计划在**两组最终 test 均已完成**、备份目录与两份根 `summary.json` 均已核实后统一。届时在 `/mnt/sdd3/xuancheng/code/github/SkillEvoReg` 用 `git pull --ff-only` 更新，并用 `git merge-base --is-ancestor 623a2df HEAD` 确认当前提交包含早停功能。确认临时检出没有活动作业或独有文件后，再清理 `SkillEvoReg-earlystop`。表内两个实验结果均位于代码目录之外，备份仍按表内的绝对路径办理。
+
+若在统一前从临时检出复现原版，将上一节原版 tmux 命令中的仓库赋值换成 `repo=/mnt/sdd3/xuancheng/code/github/SkillEvoReg-earlystop`，运行参数仍为单独的 `--full`。
+
+统一后，以前的**原版命令继续使用**；上面 p=0.5 的 tmux 命令只需把仓库赋值换成 `repo=/mnt/sdd3/xuancheng/code/github/SkillEvoReg`，tmux 的 `-c "$repo"` 就会使用原目录及其自己的 `.venv`。同一目录下，两条完整实验入口分别为：
+
+```bash
+cd /mnt/sdd3/xuancheng/code/github/SkillEvoReg
+# 原版
+.venv/bin/python -Bu scripts/run_searchqa_fixed.py --full
+# 温和＋激进 p=0.5
+.venv/bin/python -Bu scripts/run_searchqa_fixed.py --full --early-stop rho050
+```
