@@ -1357,3 +1357,38 @@ done
 | 训练＋dev token | `summary.json` 的 `tokens._total` | `phase_token_usage.json` 的 `train_dev`（含最终慢更新）；`summary.json` 为全流程汇总 |
 | 初始 skill 的 test | `test_eval_baseline/eval_summary.json`、`test_eval_baseline/results.jsonl` | `test_eval_baseline/summary.json`、`test_eval_baseline/results.jsonl` |
 | 最佳 skill 的 test | `test_eval/eval_summary.json`（`hard` 为 EM，`soft` 为 F1）、`test_eval/results.jsonl` | `test_eval/summary.json`、`test_eval/results.jsonl`；根目录 `summary.json` 的 `test_hard` / `test_soft` 为 EM / F1 |
+
+## GRASP 原版 SearchQA 全量运行（2026-12-01）
+
+本次于北京时间 2026-12-01 17:54:31 在 CPU 启动，GRASP 提交为 `95144a615461eaf316c3173c7b71af8ae2a61c41`。使用 GRASP 原版训练和候选筛选，完整运行 5 个 epoch，未开启难题重排序或两层早停。数据来自 `/mnt/sdd3/xuancheng/code/github/SkillOpt/data/searchqa_split`，train / dev / test 分别为 400 / 200 / 1,400 题。运行目录和 `config.json` 已在 CPU 核实。
+
+| 项目 | 本次实际值 |
+|---|---|
+| CPU 运行目录（备份整个目录） | `/mnt/sdd3/xuancheng/searchqa-original-runs/grasp_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261201_175431_421246_original` |
+| tmux socket | `trivia-evo2-20261126_170926` |
+| 独立会话与窗口 | `searchqa-grasp-full-20261201_175431:searchqa` |
+| 模型与答题并发 | `deepseek-v4.1-flash-1017/huoshan_L/sfc`，24 workers，答题与优化器各自请求 `max_tokens=131072` |
+
+在 Mac 执行 `ssh cpu`，然后在 CPU shell 中执行以下启动命令。此次使用的 tmux 服务环境已配置 `OPENAI_COMPATIBLE_API_KEY`。若在新机器上复现，先在已导出该变量的 shell 中启动新的 tmux socket。每次运行自动生成新的会话名与结果目录。
+
+```bash
+set -eu
+sock=trivia-evo2-20261126_170926
+stamp=$(TZ=Asia/Shanghai date +%Y%m%d_%H%M%S)
+session="searchqa-grasp-full-$stamp"
+tmux -L "$sock" new-session -d -s "$session" -n searchqa \
+  -c /mnt/sdd3/xuancheng/code/github/GRASP \
+  'set -eu
+   umask 077
+   : "${OPENAI_COMPATIBLE_API_KEY:?An API key must be exported in the tmux environment}"
+   export OPENAI_COMPATIBLE_BASE_URL="https://tokenhub.sensetime.com/v1"
+   export OPENAI_COMPATIBLE_MODEL="deepseek-v4.1-flash-1017/huoshan_L/sfc"
+   export OPTIMIZER_OPENAI_COMPATIBLE_MAX_TOKENS=131072
+   export TARGET_OPENAI_COMPATIBLE_MAX_TOKENS=131072
+   export SKILLOPT_WORKERS=24
+   exec /mnt/sdd3/xuancheng/code/github/SkillOpt/.venv/bin/python -Bu -m benchmarks.searchqa.run'
+tmux -L "$sock" set-option -w -t "$session:searchqa" remain-on-exit on
+tmux -L "$sock" list-panes -t "$session:searchqa" -F '#{session_name} #{window_name} pid=#{pane_pid} dead=#{pane_dead}'
+```
+
+运行顺序是初始 skill 库 test、完整训练与 dev 选优、恢复最佳 skill 库后的 test。逐请求用量见 `api_usage.jsonl`。两个 test 阶段各自结束后，`test_before/summary.json` 与 `test_after/summary.json` 记录 EM、F1 和失败数，逐题回答在各目录的 `predictions.jsonl`。全流程结束后，训练＋dev 成本取 `phase_token_usage.json` 中的 `train_dev.total_tokens`，最佳 epoch 和最终成绩取根目录的 `summary.json`。
