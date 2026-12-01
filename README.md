@@ -1313,10 +1313,47 @@ out="outputs/skillopt_triviaqa_deepseek-v4.1-flash-1017-huoshan_L-sfc_${stamp}_v
 
 ## SearchQA 运行目录备份清单（GraphSkillEvo、SkillCome，2026-12-01）
 
-| 方法 | 配置 | CPU 运行目录（绝对路径） |
+两种方法均使用 CPU 上的固定数据 `/mnt/sdd3/xuancheng/code/github/SkillOpt/data/searchqa_split`（400 train / 200 dev / 1,400 test）。表中命令在 `/mnt/sdd3/xuancheng/code/github/<方法名>` 下执行，复用各自的 uv 环境。运行提交用于定位当时的代码版本。八个输出目录及各自的 `config.json` 均已于 2026-12-01 在 CPU 上核实。
+
+| 方法 | 配置 | 运行提交 | 仓库内启动命令 | tmux 会话 | CPU 运行目录（绝对路径） |
+|---|---|---|---|---|---|
+| GraphSkillEvo | 原版完整训练 | `b6bc1fc` | `PYTHONUNBUFFERED=1 bash scripts/run_searchqa_full.sh` | `searchqa-full-graphskillevo-20261201_094441` | `/mnt/sdd3/xuancheng/searchqa-original-runs/graphskillevo_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261201_094441` |
+| GraphSkillEvo | 仅 dev 温和早停（难题优先，每批 4 题） | `5559654` | `PYTHONUNBUFFERED=1 bash scripts/run_searchqa_full.sh mild` | `searchqa-graph-mild-20261201_121929` | `/mnt/sdd3/xuancheng/searchqa-original-runs/graphskillevo_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261201_121929_mild` |
+| GraphSkillEvo | dev 温和早停＋训练早停（p=0.75） | `5559654` | `PYTHONUNBUFFERED=1 bash scripts/run_searchqa_full.sh rho075` | `searchqa-graph-rho075-20261201_121929` | `/mnt/sdd3/xuancheng/searchqa-original-runs/graphskillevo_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261201_121929_rho075` |
+| GraphSkillEvo | dev 温和早停＋训练早停（p=0.5） | `5559654` | `PYTHONUNBUFFERED=1 bash scripts/run_searchqa_full.sh rho050` | `searchqa-graph-rho050-20261201_121929` | `/mnt/sdd3/xuancheng/searchqa-original-runs/graphskillevo_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261201_121929_rho050` |
+| SkillCome | 原版完整训练 | `baa1464` | `PYTHONUNBUFFERED=1 bash examples/train_searchqa_fixed.sh` | `searchqa-full-skillcome-20261201_094843` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillcome_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261201_094843` |
+| SkillCome | 仅 dev 温和早停（难题优先，每批 4 题） | `9600f4a` | `PYTHONUNBUFFERED=1 bash examples/train_searchqa_fixed.sh mild` | `searchqa-skillcome-mild-20261201_163027` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillcome_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261201_163027_mild` |
+| SkillCome | dev 温和早停＋训练早停（p=0.75） | `9600f4a` | `PYTHONUNBUFFERED=1 bash examples/train_searchqa_fixed.sh rho075` | `searchqa-skillcome-rho075-20261201_163027` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillcome_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261201_163027_rho075` |
+| SkillCome | dev 温和早停＋训练早停（p=0.5） | `9600f4a` | `PYTHONUNBUFFERED=1 bash examples/train_searchqa_fixed.sh rho050` | `searchqa-skillcome-rho050-20261201_163027` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillcome_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261201_163027_rho050` |
+
+**SkillCome 三组早停的启动命令。** 本次于北京时间 2026-12-01 16:30:27 用 `ssh cpu` 启动，同一 tmux socket `trivia-evo2-20261126_170926` 下每组一个独立会话，三组并行运行。以下命令在 CPU shell 中执行，时间戳随新运行生成。启动用的 tmux 服务环境需已导出下列六个变量；凭据由运行者提供。
+
+```bash
+export OPENAI_COMPATIBLE_BASE_URL='https://tokenhub.sensetime.com/v1'
+export OPENAI_COMPATIBLE_MODEL='deepseek-v4.1-flash-1017/huoshan_L/sfc'
+export OPTIMIZER_OPENAI_COMPATIBLE_MAX_TOKENS=131072
+export TARGET_OPENAI_COMPATIBLE_MAX_TOKENS=131072
+export SKILLOPT_WORKERS=24
+# OPENAI_COMPATIBLE_API_KEY 通过已有环境提供
+
+cd /mnt/sdd3/xuancheng/code/github/SkillCome
+stamp=$(TZ=Asia/Shanghai date +%Y%m%d_%H%M%S)
+# 本次使用已配置的 socket；从当前已导出六个变量的 shell 复现时，使用新 socket 继承环境。
+sock="searchqa-skillcome-$stamp"
+for mode in mild rho075 rho050; do
+  name="searchqa-skillcome-$mode-$stamp"
+  tmux -L "$sock" new-session -d -s "$name" -c "$PWD" \
+    "tmux set-window-option -t $name:0 remain-on-exit on && export PYTHONUNBUFFERED=1 && exec bash examples/train_searchqa_fixed.sh $mode"
+done
+```
+
+每组均为 24 个答题 worker，候选 dev 每批 4 题。SkillCome 计划 40 步，两个激进组均用 `delta=0.5`、最低 10 步、连续 3 步无明显进展；p=0.75 / 0.5 最早分别在第 30 / 20 步停止。若触发，完成最终慢更新后，用实际保存的最佳 skill 评 test。
+
+**备份时按表中绝对路径复制整个运行目录。** 下列文件名均相对于对应行的运行目录，最终汇总随相应阶段结束写入。
+
+| 要查的数据 | GraphSkillEvo | SkillCome |
 |---|---|---|
-| GraphSkillEvo | 原版完整训练 | `/mnt/sdd3/xuancheng/searchqa-original-runs/graphskillevo_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261201_094441` |
-| GraphSkillEvo | 仅 dev 温和早停（难题优先，每批 4 题） | `/mnt/sdd3/xuancheng/searchqa-original-runs/graphskillevo_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261201_121929_mild` |
-| GraphSkillEvo | dev 温和早停＋训练早停（p=0.75） | `/mnt/sdd3/xuancheng/searchqa-original-runs/graphskillevo_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261201_121929_rho075` |
-| GraphSkillEvo | dev 温和早停＋训练早停（p=0.5） | `/mnt/sdd3/xuancheng/searchqa-original-runs/graphskillevo_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261201_121929_rho050` |
-| SkillCome | 原版完整训练 | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillcome_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261201_094843` |
+| 生效配置、训练轨迹 | `config.json`、`history.json`、`generations/` | `config.json`、`history.json`、`steps/`；初始 dev 答卷为 `selection_eval_baseline/results.jsonl` |
+| 训练＋dev token | `summary.json` 的 `tokens._total` | `phase_token_usage.json` 的 `train_dev`（含最终慢更新）；`summary.json` 为全流程汇总 |
+| 初始 skill 的 test | `test_eval_baseline/eval_summary.json`、`test_eval_baseline/results.jsonl` | `test_eval_baseline/summary.json`、`test_eval_baseline/results.jsonl` |
+| 最佳 skill 的 test | `test_eval/eval_summary.json`（`hard` 为 EM，`soft` 为 F1）、`test_eval/results.jsonl` | `test_eval/summary.json`、`test_eval/results.jsonl`；根目录 `summary.json` 的 `test_hard` / `test_soft` 为 EM / F1 |
