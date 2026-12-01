@@ -1392,3 +1392,42 @@ tmux -L "$sock" list-panes -t "$session:searchqa" -F '#{session_name} #{window_n
 ```
 
 运行顺序是初始 skill 库 test、完整训练与 dev 选优、恢复最佳 skill 库后的 test。逐请求用量见 `api_usage.jsonl`。两个 test 阶段各自结束后，`test_before/summary.json` 与 `test_after/summary.json` 记录 EM、F1 和失败数，逐题回答在各目录的 `predictions.jsonl`。全流程结束后，训练＋dev 成本取 `phase_token_usage.json` 中的 `train_dev.total_tokens`，最佳 epoch 和最终成绩取根目录的 `summary.json`。
+
+## SkillEvoReg 原版 SearchQA 全量运行（2026-12-01）
+
+北京时间 2026-12-01 19:51:50 在 CPU 上启动。固定数据目录为 `/mnt/sdd3/xuancheng/code/github/SkillOpt/data/searchqa_split`（400 train / 200 dev / 1,400 test）。训练使用 SkillEvoReg 自带的引擎和正则化流程，计划 8 个 epoch × 10 步。有效候选和当前 skill 各评完整 dev 两遍。此组未开启难题重排序或早停。
+
+| 项目 | 本次实际值 |
+|---|---|
+| CPU 运行与备份目录 | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillevoreg_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261201_195150_513805_original` |
+| tmux socket 和独立会话名 | `searchqa-skillevoreg-full-20261201_195150` |
+| 窗口 | `searchqa` |
+| SkillEvoReg 仓库与提交 | `/mnt/sdd3/xuancheng/code/github/SkillEvoReg`，`52c038a3dd281fe7087a2425e07abe620353d9cb` |
+| 运行环境与模型 | 仓内 `.venv`，Python 3.12.13；DeepSeek 答题、优化与 CCV 走 Chat Completions，向量服务使用 SiliconFlow `BAAI/bge-m3` |
+| 答题并发与输出上限 | 24 workers；答题、优化器各自请求 `max_tokens=131072` |
+
+在 Mac 执行 `ssh cpu` 后，在 CPU shell 中导出 `OPENAI_COMPATIBLE_API_KEY` 和 `EMBEDDING_API_KEY`，再执行以下命令。tmux 新 socket 继承当前环境；时间戳使每次复现使用独立会话和新的结果目录。
+
+```bash
+set -eu
+umask 077
+: "${OPENAI_COMPATIBLE_API_KEY:?Export the DeepSeek gateway key}"
+: "${EMBEDDING_API_KEY:?Export the SiliconFlow key}"
+export OPENAI_COMPATIBLE_BASE_URL='https://tokenhub.sensetime.com/v1'
+export OPENAI_COMPATIBLE_MODEL='deepseek-v4.1-flash-1017/huoshan_L/sfc'
+export OPTIMIZER_OPENAI_COMPATIBLE_MAX_TOKENS=131072
+export TARGET_OPENAI_COMPATIBLE_MAX_TOKENS=131072
+export SKILLOPT_WORKERS=24
+export EMBEDDING_BASE_URL='https://api.siliconflow.cn/v1/embeddings'
+export EMBEDDING_MODEL='BAAI/bge-m3'
+
+repo=/mnt/sdd3/xuancheng/code/github/SkillEvoReg
+stamp=$(TZ=Asia/Shanghai date +%Y%m%d_%H%M%S)
+session="searchqa-skillevoreg-full-$stamp"
+tmux -L "$session" new-session -d -s "$session" -n searchqa -c "$repo" \
+  'umask 077 && exec .venv/bin/python -Bu scripts/run_searchqa_fixed.py --full'
+tmux -L "$session" set-option -w -t "$session:searchqa" remain-on-exit on
+tmux -L "$session" list-panes -t "$session:searchqa" -F '#{session_name} #{window_name} pid=#{pane_pid} dead=#{pane_dead}'
+```
+
+备份时复制表内整个目录。启动后即可查 `manifest.json`（提交、模型和数据指纹）、`effective_config.yaml`、`train_dev_llm.jsonl` 和 `train_dev_embedding.jsonl`。训练结束后，`delivery.json` 记录 dev 得分最高的 epoch 末 checkpoint（同分取较早者）及其 SHA-256；随后仅对其运行一次 1,400 题 test。最终 EM、F1、失败数为根目录 `summary.json` 的 `test.em`、`test.f1`、`test.failed`，逐题结果在 `test/results.jsonl`。成本分账在 `phase_token_usage.json`，训练＋dev 的 LLM 和 embedding 用量分别取 `train_dev.llm.total_tokens`、`train_dev.embedding.total_tokens`，最终 test 的 LLM 用量取 `test.llm.total_tokens`。
