@@ -1310,3 +1310,13 @@ stamp=$(TZ=Asia/Shanghai date +%Y%m%d_%H%M%S)
 out="outputs/skillopt_triviaqa_deepseek-v4.1-flash-1017-huoshan_L-sfc_${stamp}_v62_v22_paired_test"
 .venv/bin/python -B -u -m scripts.evolution_test.triviaqa_v62_pair --dev-run "$dev" --out "$out"
 ```
+
+## SearchQA 运行目录备份清单（GraphSkillEvo、SkillCome，2026-12-01）
+
+| 方法 | 配置 | CPU 运行目录（绝对路径） |
+|---|---|---|
+| GraphSkillEvo | 原版完整训练 | `/mnt/sdd3/xuancheng/searchqa-original-runs/graphskillevo_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261201_094441` |
+| GraphSkillEvo | 仅 dev 温和早停（难题优先，每批 4 题） | `/mnt/sdd3/xuancheng/searchqa-original-runs/graphskillevo_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261201_121929_mild` |
+| GraphSkillEvo | dev 温和早停＋训练早停（p=0.75） | `/mnt/sdd3/xuancheng/searchqa-original-runs/graphskillevo_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261201_121929_rho075` |
+| GraphSkillEvo | dev 温和早停＋训练早停（p=0.5） | `/mnt/sdd3/xuancheng/searchqa-original-runs/graphskillevo_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261201_121929_rho050` |
+| SkillCome | 原版完整训练 | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillcome_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261201_094843` |
