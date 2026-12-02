@@ -1573,20 +1573,22 @@ done
 
 北京时间 2026-12-03 00:18:49 在 CPU 启动。每个 benchmark 各有两个方法、每个方法各跑原版和温和＋激进 `p=0.5`。12 组分别从头训练，使用独立 tmux，并行执行，每组答题并发 24。SkillEvoReg 使用提交 `c64ae9ad7476c7bcb9b1e93d00cb491cd9a001ef`，SkillCome 使用提交 `506184f9aa7bfaa35c1efca526100ad1f58a73b5`。表内 12 个绝对路径均已在 CPU 核实，启动时各组均有成功的请求或答卷记录。
 
-| Benchmark | 方法 | 配置 | tmux socket / 会话名 | CPU 结果目录（备份整个目录） |
-|---|---|---|---|---|
-| TriviaQA | SkillEvoReg | 原版 | `triviaqa-skillevoreg-full-20261203_001849` | `/mnt/sdd3/xuancheng/triviaqa-original-runs/skillevoreg_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849_365980_original` |
-| TriviaQA | SkillEvoReg | 温和＋激进 `p=0.5` | `triviaqa-skillevoreg-rho050-20261203_001849` | `/mnt/sdd3/xuancheng/triviaqa-original-runs/skillevoreg_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849_348137_rho050` |
-| TriviaQA | SkillCome | 原版 | `triviaqa-skillcome-full-20261203_001849` | `/mnt/sdd3/xuancheng/triviaqa-original-runs/skillcome_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849` |
-| TriviaQA | SkillCome | 温和＋激进 `p=0.5` | `triviaqa-skillcome-rho050-20261203_001849` | `/mnt/sdd3/xuancheng/triviaqa-original-runs/skillcome_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849_rho050` |
-| HotpotQA | SkillEvoReg | 原版 | `hotpotqa-skillevoreg-full-20261203_001849` | `/mnt/sdd3/xuancheng/hotpotqa-original-runs/skillevoreg_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849_373561_original` |
-| HotpotQA | SkillEvoReg | 温和＋激进 `p=0.5` | `hotpotqa-skillevoreg-rho050-20261203_001849` | `/mnt/sdd3/xuancheng/hotpotqa-original-runs/skillevoreg_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849_384312_rho050` |
-| HotpotQA | SkillCome | 原版 | `hotpotqa-skillcome-full-20261203_001849` | `/mnt/sdd3/xuancheng/hotpotqa-original-runs/skillcome_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849` |
-| HotpotQA | SkillCome | 温和＋激进 `p=0.5` | `hotpotqa-skillcome-rho050-20261203_001849` | `/mnt/sdd3/xuancheng/hotpotqa-original-runs/skillcome_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849_rho050` |
-| BIRD | SkillEvoReg | 原版 | `bird-skillevoreg-full-20261203_001849` | `/mnt/sdd3/xuancheng/bird-original-runs/skillevoreg_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849_384293_original` |
-| BIRD | SkillEvoReg | 温和＋激进 `p=0.5` | `bird-skillevoreg-rho050-20261203_001849` | `/mnt/sdd3/xuancheng/bird-original-runs/skillevoreg_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849_395509_rho050` |
-| BIRD | SkillCome | 原版 | `bird-skillcome-full-20261203_001849` | `/mnt/sdd3/xuancheng/bird-original-runs/skillcome_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849` |
-| BIRD | SkillCome | 温和＋激进 `p=0.5` | `bird-skillcome-rho050-20261203_001849` | `/mnt/sdd3/xuancheng/bird-original-runs/skillcome_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849_rho050` |
+**停机记录（北京时间 2026-12-03 00:42）。** 为控制 token 费用，手动停止本批全部 6 组 SkillEvoReg。六组都在训练阶段停止，最终 test 均未开始；已生成的日志和训练结果保留在下表原目录。完整步数以 `train/history.json` 为准，停机时正在执行的步骤单列。同期 6 组 SkillCome 继续运行。
+
+| Benchmark | 方法 | 配置 | tmux socket / 会话名 | CPU 结果目录（备份整个目录） | 00:42 停机核对 |
+|---|---|---|---|---|---|
+| TriviaQA | SkillEvoReg | 原版 | `triviaqa-skillevoreg-full-20261203_001849` | `/mnt/sdd3/xuancheng/triviaqa-original-runs/skillevoreg_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849_365980_original` | **手动停止**。已完整保存 5 步，第 6 步执行中停止 |
+| TriviaQA | SkillEvoReg | 温和＋激进 `p=0.5` | `triviaqa-skillevoreg-rho050-20261203_001849` | `/mnt/sdd3/xuancheng/triviaqa-original-runs/skillevoreg_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849_348137_rho050` | **手动停止**。已完整保存 2 步，第 3 步执行中停止 |
+| TriviaQA | SkillCome | 原版 | `triviaqa-skillcome-full-20261203_001849` | `/mnt/sdd3/xuancheng/triviaqa-original-runs/skillcome_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849` | 运行中 |
+| TriviaQA | SkillCome | 温和＋激进 `p=0.5` | `triviaqa-skillcome-rho050-20261203_001849` | `/mnt/sdd3/xuancheng/triviaqa-original-runs/skillcome_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849_rho050` | 运行中 |
+| HotpotQA | SkillEvoReg | 原版 | `hotpotqa-skillevoreg-full-20261203_001849` | `/mnt/sdd3/xuancheng/hotpotqa-original-runs/skillevoreg_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849_373561_original` | **手动停止**。已完整保存 2 步，第 3 步执行中停止 |
+| HotpotQA | SkillEvoReg | 温和＋激进 `p=0.5` | `hotpotqa-skillevoreg-rho050-20261203_001849` | `/mnt/sdd3/xuancheng/hotpotqa-original-runs/skillevoreg_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849_384312_rho050` | **手动停止**。已完整保存 1 步，第 2 步执行中停止 |
+| HotpotQA | SkillCome | 原版 | `hotpotqa-skillcome-full-20261203_001849` | `/mnt/sdd3/xuancheng/hotpotqa-original-runs/skillcome_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849` | 运行中 |
+| HotpotQA | SkillCome | 温和＋激进 `p=0.5` | `hotpotqa-skillcome-rho050-20261203_001849` | `/mnt/sdd3/xuancheng/hotpotqa-original-runs/skillcome_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849_rho050` | 运行中 |
+| BIRD | SkillEvoReg | 原版 | `bird-skillevoreg-full-20261203_001849` | `/mnt/sdd3/xuancheng/bird-original-runs/skillevoreg_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849_384293_original` | **手动停止**。已完整保存 1 步，第 2 步执行中停止 |
+| BIRD | SkillEvoReg | 温和＋激进 `p=0.5` | `bird-skillevoreg-rho050-20261203_001849` | `/mnt/sdd3/xuancheng/bird-original-runs/skillevoreg_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849_395509_rho050` | **手动停止**。已完整保存 0 步，第 1 步执行中停止 |
+| BIRD | SkillCome | 原版 | `bird-skillcome-full-20261203_001849` | `/mnt/sdd3/xuancheng/bird-original-runs/skillcome_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849` | 运行中 |
+| BIRD | SkillCome | 温和＋激进 `p=0.5` | `bird-skillcome-rho050-20261203_001849` | `/mnt/sdd3/xuancheng/bird-original-runs/skillcome_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849_rho050` | 运行中 |
 
 **复现启动命令。** 从 Mac 执行 `ssh cpu`，在 CPU 的 Bash 中导出有效的 `OPENAI_COMPATIBLE_API_KEY` 和 `EMBEDDING_API_KEY` 后，执行下列命令。本批次在启动环境中继承了先前 SearchQA 使用的两项凭据。每次执行均用当时的北京时间命名新会话，各方法的入口创建带模型名和时间戳的结果目录。每个窗口名为对应的小写 benchmark 名。
 
