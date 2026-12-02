@@ -29,7 +29,7 @@ ready() {
 serve() {
     exec >>"$log" 2>&1
     printf '\n===== %s 启动 %s =====\n' "$(date '+%F %T')" "$model_id"
-    source "$script_dir/env.sh"
+    source "$script_dir/env_qwen38_27b.sh"
     export CUDA_VISIBLE_DEVICES=0,1
     exec "$CONDA_PREFIX/bin/vllm" serve "$model_dir" \
         --served-model-name "$model_id" --host 0.0.0.0 --port "$port" \

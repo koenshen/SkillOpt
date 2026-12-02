@@ -3,16 +3,19 @@
 set -euo pipefail
 
 conda_root=/data/xuancheng/miniconda3
-prefix="$conda_root/envs/qwen38-27b"
+prefix="$conda_root/envs/qwen38-27b-bf16"
 conda_channel=https://mirrors.tuna.tsinghua.edu.cn/anaconda/cloud/conda-forge
 pypi_index=https://pypi.tuna.tsinghua.edu.cn/simple
-work_cache=/data/xuancheng/cache/qwen38-27b
+work_cache=/data/xuancheng/cache/qwen38-27b-bf16
 
 if [[ $(uname -s) != Linux || $(uname -m) != x86_64 ]]; then
     echo "This environment requires Linux x86_64." >&2
     exit 1
 fi
 export UV_CACHE_DIR="$work_cache/uv"
+export CONDA_PKGS_DIRS="$work_cache/conda-pkgs"
+export CONDA_REMOTE_CONNECT_TIMEOUT_SECS=30
+export CONDA_REMOTE_READ_TIMEOUT_SECS=120
 export TMPDIR="$work_cache/tmp"
 mkdir -p -- "$UV_CACHE_DIR" "$TMPDIR"
 
