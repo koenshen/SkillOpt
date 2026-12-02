@@ -1568,3 +1568,68 @@ done
 ```
 
 **已有结果与目录清理。** CPU 主目录已通过 Git 快进到 `623a2df`，随后删除了临时检出 `SkillEvoReg-earlystop`。原版与 `p=0.5` 的结果仍在 2026-12-01 的“SkillEvoReg SearchQA 对照”表所列的外部绝对路径。两组的根 `summary.json` 和 `test/results.jsonl` 在清理前后的 SHA-256 一致。重跑 `p=0.5` 可在当前主目录使用 `--full --early-stop rho050`；追溯第一次原版正式运行仍以当时的提交 `52c038a` 为准。
+
+## TriviaQA、HotpotQA、BIRD：SkillEvoReg 与 SkillCome 原版及 p=0.5（批次 `20261203_001849`）
+
+北京时间 2026-12-03 00:18:49 在 CPU 启动。每个 benchmark 各有两个方法、每个方法各跑原版和温和＋激进 `p=0.5`。12 组分别从头训练，使用独立 tmux，并行执行，每组答题并发 24。SkillEvoReg 使用提交 `c64ae9ad7476c7bcb9b1e93d00cb491cd9a001ef`，SkillCome 使用提交 `506184f9aa7bfaa35c1efca526100ad1f58a73b5`。表内 12 个绝对路径均已在 CPU 核实，启动时各组均有成功的请求或答卷记录。
+
+| Benchmark | 方法 | 配置 | tmux socket / 会话名 | CPU 结果目录（备份整个目录） |
+|---|---|---|---|---|
+| TriviaQA | SkillEvoReg | 原版 | `triviaqa-skillevoreg-full-20261203_001849` | `/mnt/sdd3/xuancheng/triviaqa-original-runs/skillevoreg_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849_365980_original` |
+| TriviaQA | SkillEvoReg | 温和＋激进 `p=0.5` | `triviaqa-skillevoreg-rho050-20261203_001849` | `/mnt/sdd3/xuancheng/triviaqa-original-runs/skillevoreg_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849_348137_rho050` |
+| TriviaQA | SkillCome | 原版 | `triviaqa-skillcome-full-20261203_001849` | `/mnt/sdd3/xuancheng/triviaqa-original-runs/skillcome_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849` |
+| TriviaQA | SkillCome | 温和＋激进 `p=0.5` | `triviaqa-skillcome-rho050-20261203_001849` | `/mnt/sdd3/xuancheng/triviaqa-original-runs/skillcome_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849_rho050` |
+| HotpotQA | SkillEvoReg | 原版 | `hotpotqa-skillevoreg-full-20261203_001849` | `/mnt/sdd3/xuancheng/hotpotqa-original-runs/skillevoreg_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849_373561_original` |
+| HotpotQA | SkillEvoReg | 温和＋激进 `p=0.5` | `hotpotqa-skillevoreg-rho050-20261203_001849` | `/mnt/sdd3/xuancheng/hotpotqa-original-runs/skillevoreg_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849_384312_rho050` |
+| HotpotQA | SkillCome | 原版 | `hotpotqa-skillcome-full-20261203_001849` | `/mnt/sdd3/xuancheng/hotpotqa-original-runs/skillcome_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849` |
+| HotpotQA | SkillCome | 温和＋激进 `p=0.5` | `hotpotqa-skillcome-rho050-20261203_001849` | `/mnt/sdd3/xuancheng/hotpotqa-original-runs/skillcome_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849_rho050` |
+| BIRD | SkillEvoReg | 原版 | `bird-skillevoreg-full-20261203_001849` | `/mnt/sdd3/xuancheng/bird-original-runs/skillevoreg_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849_384293_original` |
+| BIRD | SkillEvoReg | 温和＋激进 `p=0.5` | `bird-skillevoreg-rho050-20261203_001849` | `/mnt/sdd3/xuancheng/bird-original-runs/skillevoreg_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849_395509_rho050` |
+| BIRD | SkillCome | 原版 | `bird-skillcome-full-20261203_001849` | `/mnt/sdd3/xuancheng/bird-original-runs/skillcome_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849` |
+| BIRD | SkillCome | 温和＋激进 `p=0.5` | `bird-skillcome-rho050-20261203_001849` | `/mnt/sdd3/xuancheng/bird-original-runs/skillcome_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_001849_rho050` |
+
+**复现启动命令。** 从 Mac 执行 `ssh cpu`，在 CPU 的 Bash 中导出有效的 `OPENAI_COMPATIBLE_API_KEY` 和 `EMBEDDING_API_KEY` 后，执行下列命令。本批次在启动环境中继承了先前 SearchQA 使用的两项凭据。每次执行均用当时的北京时间命名新会话，各方法的入口创建带模型名和时间戳的结果目录。每个窗口名为对应的小写 benchmark 名。
+
+```bash
+set -euo pipefail
+umask 077
+export OPENAI_COMPATIBLE_BASE_URL='https://tokenhub.sensetime.com/v1'
+export OPENAI_COMPATIBLE_MODEL='deepseek-v4.1-flash-1017/huoshan_L/sfc'
+export OPTIMIZER_OPENAI_COMPATIBLE_MAX_TOKENS=131072
+export TARGET_OPENAI_COMPATIBLE_MAX_TOKENS=131072
+export SKILLOPT_WORKERS=24
+export EMBEDDING_BASE_URL='https://api.siliconflow.cn/v1/embeddings'
+export EMBEDDING_MODEL='BAAI/bge-m3'
+: "${OPENAI_COMPATIBLE_API_KEY:?export the LLM API key}"
+: "${EMBEDDING_API_KEY:?export the embedding API key}"
+export BIRD_DB_ROOT=/mnt/sdd3/xuancheng/code/github/bird-text-to-sql-260820/data_dev/dev_databases
+unset SKILLCOME_SPLIT_DIR SKILLCOME_RUNS_ROOT
+repos=/mnt/sdd3/xuancheng/code/github
+test "$(git -C "$repos/SkillEvoReg" rev-parse HEAD)" = c64ae9ad7476c7bcb9b1e93d00cb491cd9a001ef
+test "$(git -C "$repos/SkillCome" rev-parse HEAD)" = 506184f9aa7bfaa35c1efca526100ad1f58a73b5
+stamp=$(TZ=Asia/Shanghai date +%Y%m%d_%H%M%S)
+for bench in triviaqa hotpotqa bird; do
+  for method in SkillEvoReg SkillCome; do
+    repo="$repos/$method"
+    for mode in full rho050; do
+      session="$bench-${method,,}-$mode-$stamp"
+      if [[ $method == SkillCome ]]; then
+        cmd=(bash examples/train_fixed.sh "$bench" "$mode")
+      else
+        cmd=(.venv/bin/python -Bu scripts/run_searchqa_fixed.py --benchmark "$bench" --full)
+        if [[ $bench == bird ]]; then
+          cmd=(.venv/bin/python -Bu scripts/run_bird_fixed.py --full)
+        fi
+        if [[ $mode == rho050 ]]; then cmd+=(--early-stop rho050); fi
+      fi
+      printf -v quoted '%q ' "${cmd[@]}"
+      tmux -L "$session" new-session -d -s "$session" -n "$bench" -c "$repo" \
+        "umask 077 && exec $quoted"
+      tmux -L "$session" set-option -w -t "$session:$bench" remain-on-exit on
+      tmux -L "$session" display-message -p -t "$session:$bench" '#{session_name} pid=#{pane_pid} dead=#{pane_dead}'
+    done
+  done
+done
+```
+
+**结果口径。** TriviaQA 和 HotpotQA 各使用固定的 1,600 / 200 / 1,000 道 train / dev / test，记录 EM 和 F1；BIRD 使用 834 / 200 / 500 道，记录 EX。SkillEvoReg 在训练结束后冻结 dev 选出的 skill，自动评测一次完整 test，结果在 `summary.json` 和 `test/results.jsonl`。SkillCome 在训练结束后分别评测初始和最佳 skill，逐题结果在 `test_eval_baseline/results.jsonl` 和 `test_eval/results.jsonl`。两种方法均在 `phase_token_usage.json` 中将训练＋dev 与 test 用量分开记录。
