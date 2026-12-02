@@ -1529,6 +1529,8 @@ cd /mnt/sdd3/xuancheng/code/github/SkillEvoReg
 | 纯温和早停 `mild` | `searchqa-skillevoreg-mild-20261202_192126` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillevoreg_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261202_192126_760703_mild` |
 | 温和＋激进早停 `p=0.75`（`rho075`） | `searchqa-skillevoreg-rho075-20261202_192126` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillevoreg_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261202_192126_760918_rho075` |
 
+**运行状态（北京时间 2026-12-02 22:23）**：两组均按用户要求手动停止，后续会重新启动。温和组已完成 10/80 步，在第 11 步中断；`p=0.75` 已完成 11/80 步，在第 12 步中断。两个目录均保留已有训练和 dev 记录，本次均未进入最终 test。
+
 两组均使用固定的 400 / 200 / 1,400 题，每组独立使用 24 个答题 worker。每批评估 4 个不同的 dev 题号，每题两遍。纯温和组计划跑满 80 步（8 个 epoch）；`rho075` 从第 60 步起允许在连续 3 步累计进展为零时停训。已将两份 `effective_config.yaml` 与 `p=0.5` 的实际配置逐项比对，差异为输出目录和训练早停开关或阈值。启动核验时两组均已产生成功的训练或 dev 请求。训练结束后，程序按 dev 选出 skill，自动评测一次固定的 1,400 道 test。训练＋dev 的 LLM token 见 `phase_token_usage.json` 的 `train_dev.llm.total_tokens`，test 的 EM、F1 见 `summary.json` 的 `test.em`、`test.f1`。
 
 **复现命令**（在 Mac 执行 `ssh cpu`，然后在 CPU 的 Bash 中执行）。新运行会生成新的时间戳和结果目录。可以预先导出两项 API 凭证；本次启动时也可从原 `p=0.5` 的 tmux 中继承。如果旧 socket 已清理，应在启动前从自己的凭据环境导出 `OPENAI_COMPATIBLE_API_KEY` 和 `EMBEDDING_API_KEY`。
