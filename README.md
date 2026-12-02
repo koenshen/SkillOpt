@@ -1471,6 +1471,8 @@ tmux -L "$session" list-panes -t "$session:searchqa" -F '#{session_name} #{windo
 
 ### 两个代码目录的关系，以及以后如何统一
 
+**2026-12-02 更新：下述统一已完成。** CPU 上后续实验使用 `SkillEvoReg` 主目录；临时目录名仅用于追溯历史运行。两组新实验的命令与实际路径见本文末尾“SkillEvoReg 主目录统一与 SearchQA 两组早停运行”。
+
 两个检出的 Git remote 都是 `git@github.com:koenshen/SkillEvoReg.git`。`623a2df` 是 `52c038a` 的直接后继。原版已在旧提交上启动，训练结束后还会从其工作目录启动最终 test 子进程，因此这次保留原目录的旧提交，通过 Git 将同一仓库检出到 `SkillEvoReg-earlystop` 运行新配置。新版单个检出已支持用开关选择四种模式。只传 `--full` 时，两版正常从头训练的 80 步配置、双遍完整 dev、候选接受规则、epoch 选优和单次最终 test 相同。精确复查历史实验请使用上表对应的提交；新版的 checkpoint 写入和断点恢复有工程改动。
 
 计划在**两组最终 test 均已完成**、备份目录与两份根 `summary.json` 均已核实后统一。届时在 `/mnt/sdd3/xuancheng/code/github/SkillEvoReg` 用 `git pull --ff-only` 更新，并用 `git merge-base --is-ancestor 623a2df HEAD` 确认当前提交包含早停功能。确认临时检出没有活动作业或独有文件后，再清理 `SkillEvoReg-earlystop`。表内两个实验结果均位于代码目录之外，备份仍按表内的绝对路径办理。
@@ -1517,3 +1519,50 @@ cd /mnt/sdd3/xuancheng/code/github/SkillEvoReg
 - **成本。** 使用各方法归档的训练＋dev LLM token 计数，包含输入与输出，排除 test 推理和 embedding。SkillOpt 沿用本 README 的逐步口径，累加 `history.json` 各训练步及步内 dev，排除独立的初始和收尾评测。节省量等于同方法、同批次的原版成本减去早停成本，节省率等于节省量除以该批次的原版成本。四个三次重复的普通方法首次答题并发为 24，后两次为 12。
 - **精度。** EM 是归一化后的完全匹配率，F1 是与参考答案的词级 F1，SubEM 是归一化后预测与参考答案中任一方包含另一方的比例。SkillGen、SkillLens 和 EvoSkill 的 SubEM 用已保存的逐题预测与固定参考答案补算；同样的计算与 SkillOpt-Lite 三次运行的原生逐题 SubEM 完全一致。原生 SubEM 允许空串匹配，SkillCome 温和组有 1 道空答的 EM 和 F1 为 0、SubEM 为 1。所有精度都保留 1,400 道 test 题作为分母。训练前一栏的“—”表示该方法没有独立前测，因此也没有对应的训练前后提升。SkillOpt 训练后采用 dev 选出的最佳 skill 的 test 成绩。
 - **后测异常。** 按题号去重，计最终请求失败、超时、空答、明确拒答和日志可确认的截断。重试成功答完的题不计。异常栏的“—”表示没有观察到这类异常。SkillEvoReg 原版有 1 题被网关内容过滤，原版和 `p=0.5` 均记录到 0 次长度截断；其余方法没有完整保存网关结束原因，无法据此排除所有截断。
+
+## SkillEvoReg 主目录统一与 SearchQA 两组早停运行（2026-12-02）
+
+北京时间 2026-12-02 19:21:26，从 CPU 主目录 `/mnt/sdd3/xuancheng/code/github/SkillEvoReg` 启动两个独立 tmux，并行从头训练。两组的 `manifest.json` 均记录提交 `623a2df7e00fcace533203af8cc9d851cde27511`，与已完成的 `p=0.5` 组一致。以下绝对路径来自实际创建的目录。
+
+| 配置 | 独立 tmux 的 socket / 会话名（窗口均为 `searchqa`） | CPU 结果目录（备份整个目录） |
+|---|---|---|
+| 纯温和早停 `mild` | `searchqa-skillevoreg-mild-20261202_192126` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillevoreg_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261202_192126_760703_mild` |
+| 温和＋激进早停 `p=0.75`（`rho075`） | `searchqa-skillevoreg-rho075-20261202_192126` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillevoreg_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261202_192126_760918_rho075` |
+
+两组均使用固定的 400 / 200 / 1,400 题，每组独立使用 24 个答题 worker。每批评估 4 个不同的 dev 题号，每题两遍。纯温和组计划跑满 80 步（8 个 epoch）；`rho075` 从第 60 步起允许在连续 3 步累计进展为零时停训。已将两份 `effective_config.yaml` 与 `p=0.5` 的实际配置逐项比对，差异为输出目录和训练早停开关或阈值。启动核验时两组均已产生成功的训练或 dev 请求。训练结束后，程序按 dev 选出 skill，自动评测一次固定的 1,400 道 test。训练＋dev 的 LLM token 见 `phase_token_usage.json` 的 `train_dev.llm.total_tokens`，test 的 EM、F1 见 `summary.json` 的 `test.em`、`test.f1`。
+
+**复现命令**（在 Mac 执行 `ssh cpu`，然后在 CPU 的 Bash 中执行）。新运行会生成新的时间戳和结果目录。可以预先导出两项 API 凭证；本次启动时也可从原 `p=0.5` 的 tmux 中继承。如果旧 socket 已清理，应在启动前从自己的凭据环境导出 `OPENAI_COMPATIBLE_API_KEY` 和 `EMBEDDING_API_KEY`。
+
+```bash
+set -euo pipefail
+repo=/mnt/sdd3/xuancheng/code/github/SkillEvoReg
+expected=623a2df7e00fcace533203af8cc9d851cde27511
+test "$(git -C "$repo" rev-parse HEAD)" = "$expected"
+# 已导出凭据时直接使用；这次从已完成的 p=0.5 会话继承。
+source_socket=searchqa-skillevoreg-rho050-20261201_204927
+for key in OPENAI_COMPATIBLE_API_KEY EMBEDDING_API_KEY; do
+  if [[ -z ${!key:-} ]]; then
+    entry=$(tmux -L "$source_socket" show-environment -g "$key")
+    [[ $entry == "$key="?* ]]
+    export "$entry"
+    unset entry
+  fi
+done
+export OPENAI_COMPATIBLE_BASE_URL='https://tokenhub.sensetime.com/v1'
+export OPENAI_COMPATIBLE_MODEL='deepseek-v4.1-flash-1017/huoshan_L/sfc'
+export OPTIMIZER_OPENAI_COMPATIBLE_MAX_TOKENS=131072
+export TARGET_OPENAI_COMPATIBLE_MAX_TOKENS=131072
+export SKILLOPT_WORKERS=24
+export EMBEDDING_BASE_URL='https://api.siliconflow.cn/v1/embeddings'
+export EMBEDDING_MODEL='BAAI/bge-m3'
+stamp=$(TZ=Asia/Shanghai date +%Y%m%d_%H%M%S)
+for mode in mild rho075; do
+  session="searchqa-skillevoreg-$mode-$stamp"
+  tmux -L "$session" new-session -d -s "$session" -n searchqa -c "$repo" \
+    "umask 077 && exec .venv/bin/python -Bu scripts/run_searchqa_fixed.py --full --early-stop $mode"
+  tmux -L "$session" set-option -w -t "$session:searchqa" remain-on-exit on
+  tmux -L "$session" list-panes -t "$session:searchqa" -F '#{session_name} #{pane_current_path} dead=#{pane_dead} pid=#{pane_pid}'
+done
+```
+
+**已有结果与目录清理。** CPU 主目录已通过 Git 快进到 `623a2df`，随后删除了临时检出 `SkillEvoReg-earlystop`。原版与 `p=0.5` 的结果仍在 2026-12-01 的“SkillEvoReg SearchQA 对照”表所列的外部绝对路径。两组的根 `summary.json` 和 `test/results.jsonl` 在清理前后的 SHA-256 一致。重跑 `p=0.5` 可在当前主目录使用 `--full --early-stop rho050`；追溯第一次原版正式运行仍以当时的提交 `52c038a` 为准。
