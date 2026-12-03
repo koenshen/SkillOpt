@@ -1635,3 +1635,85 @@ done
 ```
 
 **结果口径。** TriviaQA 和 HotpotQA 各使用固定的 1,600 / 200 / 1,000 道 train / dev / test，记录 EM 和 F1；BIRD 使用 834 / 200 / 500 道，记录 EX。SkillEvoReg 在训练结束后冻结 dev 选出的 skill，自动评测一次完整 test，结果在 `summary.json` 和 `test/results.jsonl`。SkillCome 在训练结束后分别评测初始和最佳 skill，逐题结果在 `test_eval_baseline/results.jsonl` 和 `test_eval/results.jsonl`。两种方法均在 `phase_token_usage.json` 中将训练＋dev 与 test 用量分开记录。
+
+## Qwen3.8-27B 原版：四个 benchmark、三个方法（CPU 批次 `20261203_082053`）
+
+北京时间 2026-12-03 08:20:53 启动。SkillOpt、SkillCome、SkillEvoReg 各跑 SearchQA、TriviaQA、HotpotQA、BIRD 的原版完整训练，共 12 组；每组独立 tmux，答题并发 24。启动验收时 12 组均已写出有效答卷。下表为实际创建并在 CPU 上核实的绝对路径。
+
+| Benchmark | 方法（原版） | tmux socket / 会话名 | CPU 结果目录（备份整个目录） |
+|---|---|---|---|
+| SearchQA | SkillOpt | `qwen27b-searchqa-skillopt-full-20261203_082053` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_Qwen3.8-27B_20261203_082053_fullval` |
+| SearchQA | SkillCome | `qwen27b-searchqa-skillcome-full-20261203_082053` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillcome_Qwen3.8-27B_20261203_082053` |
+| SearchQA | SkillEvoReg | `qwen27b-searchqa-skillevoreg-full-20261203_082053` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillevoreg_Qwen3.8-27B_20261203_082053_941842_original` |
+| TriviaQA | SkillOpt | `qwen27b-triviaqa-skillopt-full-20261203_082053` | `/mnt/sdd3/xuancheng/triviaqa-original-runs/skillopt_triviaqa_Qwen3.8-27B_20261203_082053_fullval` |
+| TriviaQA | SkillCome | `qwen27b-triviaqa-skillcome-full-20261203_082053` | `/mnt/sdd3/xuancheng/triviaqa-original-runs/skillcome_Qwen3.8-27B_20261203_082053` |
+| TriviaQA | SkillEvoReg | `qwen27b-triviaqa-skillevoreg-full-20261203_082053` | `/mnt/sdd3/xuancheng/triviaqa-original-runs/skillevoreg_Qwen3.8-27B_20261203_082054_071265_original` |
+| HotpotQA | SkillOpt | `qwen27b-hotpotqa-skillopt-full-20261203_082053` | `/mnt/sdd3/xuancheng/hotpotqa-original-runs/skillopt_hotpotqa_Qwen3.8-27B_20261203_082053_fullval` |
+| HotpotQA | SkillCome | `qwen27b-hotpotqa-skillcome-full-20261203_082053` | `/mnt/sdd3/xuancheng/hotpotqa-original-runs/skillcome_Qwen3.8-27B_20261203_082053` |
+| HotpotQA | SkillEvoReg | `qwen27b-hotpotqa-skillevoreg-full-20261203_082053` | `/mnt/sdd3/xuancheng/hotpotqa-original-runs/skillevoreg_Qwen3.8-27B_20261203_082054_112256_original` |
+| BIRD | SkillOpt | `qwen27b-bird-skillopt-full-20261203_082053` | `/mnt/sdd3/xuancheng/bird-original-runs/skillopt_bird_Qwen3.8-27B_20261203_082053_fullval` |
+| BIRD | SkillCome | `qwen27b-bird-skillcome-full-20261203_082053` | `/mnt/sdd3/xuancheng/bird-original-runs/skillcome_Qwen3.8-27B_20261203_082053` |
+| BIRD | SkillEvoReg | `qwen27b-bird-skillevoreg-full-20261203_082053` | `/mnt/sdd3/xuancheng/bird-original-runs/skillevoreg_Qwen3.8-27B_20261203_082054_079174_original` |
+
+**运行版本。** SkillOpt `841bd376744fb156e04303d1a120c1ff60aefe21`，SkillCome `506184f9aa7bfaa35c1efca526100ad1f58a73b5`，SkillEvoReg `c64ae9ad7476c7bcb9b1e93d00cb491cd9a001ef`。答题和优化均使用公网端点的 `Qwen3.8-27B`，服务默认开启 thinking；SkillEvoReg 额外沿用原生 `reasoning_effort=medium`，反例生成也使用同一模型。两个角色的输出上限设为 131072，SkillOpt 各调用阶段保留原生预算。SkillEvoReg 的 embedding 使用 SiliconFlow 的 `BAAI/bge-m3`。
+
+**复现命令。** 在 Mac 执行 `ssh cpu`，在 CPU 的 Bash 中预先导出有效的 `EMBEDDING_API_KEY`，再执行下方命令。时间戳在每次启动时重新生成，各方法读取本机既有的固定划分。tmux 窗口名是 benchmark 的小写名称，可用 `tmux -L <会话名> attach -t <会话名>` 查看。
+
+```bash
+set -euo pipefail
+umask 077
+: "${EMBEDDING_API_KEY:?export the SiliconFlow embedding key}"
+
+# 清除旧的按角色设置的网关和模型覆盖值。
+for key in ${!OPTIMIZER_OPENAI_COMPATIBLE_@} ${!TARGET_OPENAI_COMPATIBLE_@} ${!OPENAI_COMPATIBLE_@}; do
+  unset "$key"
+done
+unset SKILLCOME_SPLIT_DIR SKILLCOME_RUNS_ROOT SEARCHQA_SPLIT_DIR SEARCHQA_RUNS_ROOT PYTHON_BIN
+export OPENAI_COMPATIBLE_BASE_URL='http://106.75.235.194:6077/v1'
+export OPENAI_COMPATIBLE_API_KEY='empty'
+export OPENAI_COMPATIBLE_MODEL='Qwen3.8-27B'
+export OPTIMIZER_OPENAI_COMPATIBLE_MAX_TOKENS=131072 TARGET_OPENAI_COMPATIBLE_MAX_TOKENS=131072
+export SKILLOPT_WORKERS=24 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+export NO_PROXY="${NO_PROXY:+$NO_PROXY,}106.75.235.194" no_proxy="${no_proxy:+$no_proxy,}106.75.235.194"
+export EMBEDDING_BASE_URL='https://api.siliconflow.cn/v1/embeddings' EMBEDDING_MODEL='BAAI/bge-m3'
+repos=/mnt/sdd3/xuancheng/code/github
+export BIRD_DB_ROOT="$repos/bird-text-to-sql-260820/data_dev/dev_databases"
+stamp=$(TZ=Asia/Shanghai date +%Y%m%d_%H%M%S)
+
+for bench in searchqa triviaqa hotpotqa bird; do
+  for method in SkillOpt SkillCome SkillEvoReg; do (
+    repo="$repos/$method"
+    py="$repo/.venv/bin/python"
+    session="qwen27b-$bench-${method,,}-full-$stamp"
+    if [[ $method != SkillEvoReg ]]; then unset EMBEDDING_API_KEY; fi
+    case "$method" in
+      SkillOpt)
+        out="$HOME/${bench}-original-runs/skillopt_${bench}_${OPENAI_COMPATIBLE_MODEL}_${stamp}_fullval"
+        [[ ! -e "$out" && ! -L "$out" ]]
+        args=("$py" -Bu scripts/train.py --config "configs/$bench/default.yaml" --cfg-options
+              "env.workers=$SKILLOPT_WORKERS" "env.max_completion_tokens=$TARGET_OPENAI_COMPATIBLE_MAX_TOKENS"
+              model.backend=openai_compatible model.optimizer_backend=openai_compatible
+              model.target_backend=openai_compatible "model.optimizer=$OPENAI_COMPATIBLE_MODEL"
+              "model.target=$OPENAI_COMPATIBLE_MODEL" evaluation.selection_early_stop=false
+              evaluation.train_early_stop=false "env.out_root=$out")
+        ;;
+      SkillCome)
+        export PYTHON_BIN="$py"
+        args=(bash examples/train_fixed.sh "$bench" full)
+        ;;
+      SkillEvoReg)
+        if [[ $bench == bird ]]; then
+          args=("$py" -Bu scripts/run_bird_fixed.py --full)
+        else
+          args=("$py" -Bu scripts/run_searchqa_fixed.py --benchmark "$bench" --full)
+        fi
+        ;;
+    esac
+    printf -v cmd '%q ' "${args[@]}"
+    tmux -L "$session" -f /dev/null new-session -d -s "$session" -n "$bench" -c "$repo" \
+      "umask 077; tmux set-option -w remain-on-exit on && exec $cmd"
+  ); done
+done
+```
+
+**查询结果。** 相对于表中的每个结果目录，SkillOpt 的 dev 最佳版本 test 答卷在 `test_eval/results.jsonl`，训练轨迹在 `history.json`；SkillCome 的初始和最佳版本 test 答卷分别在 `test_eval_baseline/results.jsonl` 和 `test_eval/results.jsonl`；SkillEvoReg 的冻结版本见 `delivery.json`，最终 test 答卷在 `test/results.jsonl`。最终指标在各组的 `summary.json`，SkillCome 和 SkillEvoReg 的分阶段 token 用量在 `phase_token_usage.json`。
