@@ -1677,3 +1677,38 @@ tmux -L "$session" -f /dev/null new-session -d -s "$session" -n searchqa -c "$re
 ```
 
 在结果目录中，`config.json` 保存生效参数，`history.json` 保存训练轨迹和逐步 token 消耗。训练结束后，dev 选出的最佳 skill 的逐题 test 答卷在 `test_eval/results.jsonl`，最后一步 skill 的逐题答卷在 `test_eval_final/results.jsonl`，汇总见 `summary.json`。
+
+## TriviaQA：SkillEvoReg × DeepSeek 单组温和＋激进早停 p=0.5（2026-12-03）
+
+北京时间 2026-12-03 18:23:46 在 CPU 的独立 tmux 中从头启动。运行入口为 SkillEvoReg 提交 `c64ae9ad7476c7bcb9b1e93d00cb491cd9a001ef` 的 `scripts/run_searchqa_fixed.py --benchmark triviaqa --full --early-stop rho050`。这里的 `--full` 选择正式训练和最终 test，`--early-stop rho050` 开启两层早停。
+
+| 本次运行 | CPU 实际位置 |
+|---|---|
+| SkillEvoReg 工作目录 | `/mnt/sdd3/xuancheng/code/github/SkillEvoReg` |
+| 固定数据目录（train / dev / test 为 1,600 / 200 / 1,000 题） | `/mnt/sdd3/xuancheng/code/github/SkillOpt/data/triviaqa_split` |
+| 结果目录（备份整个目录） | `/mnt/sdd3/xuancheng/triviaqa-original-runs/skillevoreg_deepseek-v4.1-flash-1017-huoshan_L-sfc_20261203_182347_173030_rho050` |
+| tmux socket 和会话名 | `triviaqa-deepseek-skillevoreg-rho050-20261203_182346`，窗口为 `triviaqa` |
+
+**生效参数。** 答题、优化和训练反例均使用 `deepseek-v4.1-flash-1017/huoshan_L/sfc`，推理强度为 `medium`。答题与反思并发均为 24，两种角色的单次输出上限均为 131072。训练预算为 8 个 epoch × 40 步，共 320 步，每步 40 道训练题。dev 按难题优先，每批 4 个题号、每题两遍。训练早停参数为 `p=0.5`、`min_steps=10`、`k=3`、`delta=0.5`、`lambda=0.6`，从第 160 步起满足连续 3 步无进展条件时可停训。
+
+**复现命令。** 在 Mac 执行 `ssh cpu`。在 CPU 的 Bash 中先导出有效的 `OPENAI_COMPATIBLE_API_KEY` 和 `EMBEDDING_API_KEY`，再运行下列命令。每次启动会创建新的会话和带模型名、时间戳的结果目录。
+
+```bash
+set -euo pipefail
+umask 077
+: "${OPENAI_COMPATIBLE_API_KEY:?export the DeepSeek gateway key}"
+: "${EMBEDDING_API_KEY:?export the SiliconFlow key}"
+export OPENAI_COMPATIBLE_BASE_URL='https://tokenhub.sensetime.com/v1'
+export OPENAI_COMPATIBLE_MODEL='deepseek-v4.1-flash-1017/huoshan_L/sfc'
+export OPTIMIZER_OPENAI_COMPATIBLE_MAX_TOKENS=131072 TARGET_OPENAI_COMPATIBLE_MAX_TOKENS=131072
+export SKILLOPT_WORKERS=24 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+export EMBEDDING_BASE_URL='https://api.siliconflow.cn/v1/embeddings' EMBEDDING_MODEL='BAAI/bge-m3'
+
+repo=/mnt/sdd3/xuancheng/code/github/SkillEvoReg
+stamp=$(TZ=Asia/Shanghai date +%Y%m%d_%H%M%S)
+session="triviaqa-deepseek-skillevoreg-rho050-$stamp"
+tmux -L "$session" -f /dev/null new-session -d -s "$session" -n triviaqa -c "$repo" \
+  'umask 077; tmux set-option -w remain-on-exit on && exec .venv/bin/python -Bu scripts/run_searchqa_fixed.py --benchmark triviaqa --full --early-stop rho050'
+```
+
+在结果目录内，`manifest.json` 和 `effective_config.yaml` 记录代码版本、数据和生效配置，`train/history.json` 记录已完成的训练步。训练结束后，`delivery.json` 标识按 dev 选定并冻结的 skill；程序自动评测一次全部 1,000 道 test，逐题答卷在 `test/results.jsonl`，EM/F1 在 `summary.json`。训练＋dev 的 LLM token 读 `phase_token_usage.json` 的 `train_dev.llm.total_tokens`，test 单独读 `test.llm.total_tokens`。
