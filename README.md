@@ -1635,3 +1635,45 @@ done
 ```
 
 **结果口径。** TriviaQA 和 HotpotQA 各使用固定的 1,600 / 200 / 1,000 道 train / dev / test，记录 EM 和 F1；BIRD 使用 834 / 200 / 500 道，记录 EX。SkillEvoReg 在训练结束后冻结 dev 选出的 skill，自动评测一次完整 test，结果在 `summary.json` 和 `test/results.jsonl`。SkillCome 在训练结束后分别评测初始和最佳 skill，逐题结果在 `test_eval_baseline/results.jsonl` 和 `test_eval/results.jsonl`。两种方法均在 `phase_token_usage.json` 中将训练＋dev 与 test 用量分开记录。
+
+## SearchQA：SkillOpt × Qwen3.8-27B 单组完整训练（2026-12-03）
+
+北京时间 2026-12-03 14:46:33 在 CPU 启动，SkillOpt 提交为 `7f0d553caa28eb0381528b8b90956445ca8cfa13`。答题和反思并发均为 24，两层早停均关闭，计划 4 个 epoch、40 步。使用公网 Qwen 端点的默认 thinking 模板。固定 train / dev / test 为 400 / 200 / 1,400 题。
+
+| 项目 | 本次运行的实际值 |
+|---|---|
+| CPU 结果目录（备份整个目录） | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_Qwen3.8-27B_20261203_144633_w24_fullval` |
+| tmux socket / 会话名 | `qwen27b-searchqa-skillopt-full-w24-20261203_144633`（窗口 `searchqa`） |
+| CPU 数据目录 | `/mnt/sdd3/xuancheng/code/github/SkillOpt/data/searchqa_split` |
+
+**复现命令。** 从 Mac 执行 `ssh cpu`，在 CPU 的 Bash 中运行下列命令。重新运行时生成新的时间戳；`mkdir` 成功创建新结果目录后才开始训练。
+
+```bash
+set -euo pipefail
+umask 077
+repo=/mnt/sdd3/xuancheng/code/github/SkillOpt
+for k in ${!OPENAI_COMPATIBLE_@} ${!OPTIMIZER_OPENAI_COMPATIBLE_@} ${!TARGET_OPENAI_COMPATIBLE_@}; do
+  unset "$k"
+done
+export OPENAI_COMPATIBLE_BASE_URL='http://106.75.235.194:6077/v1'
+export OPENAI_COMPATIBLE_API_KEY='empty'
+export OPENAI_COMPATIBLE_MODEL='Qwen3.8-27B'
+export OPTIMIZER_OPENAI_COMPATIBLE_MAX_TOKENS=131072 TARGET_OPENAI_COMPATIBLE_MAX_TOKENS=131072
+export SKILLOPT_WORKERS=24 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+export NO_PROXY="${NO_PROXY:+$NO_PROXY,}106.75.235.194" no_proxy="${no_proxy:+$no_proxy,}106.75.235.194"
+
+stamp=$(TZ=Asia/Shanghai date +%Y%m%d_%H%M%S)
+session="qwen27b-searchqa-skillopt-full-w24-$stamp"
+out="$HOME/searchqa-original-runs/skillopt_searchqa_${OPENAI_COMPATIBLE_MODEL}_${stamp}_w24_fullval"
+args=("$repo/.venv/bin/python" -Bu scripts/train.py --config configs/searchqa/default.yaml --cfg-options
+      "env.workers=$SKILLOPT_WORKERS" "gradient.analyst_workers=$SKILLOPT_WORKERS"
+      "env.max_completion_tokens=$TARGET_OPENAI_COMPATIBLE_MAX_TOKENS"
+      model.backend=openai_compatible model.optimizer_backend=openai_compatible model.target_backend=openai_compatible
+      "model.optimizer=$OPENAI_COMPATIBLE_MODEL" "model.target=$OPENAI_COMPATIBLE_MODEL"
+      evaluation.selection_early_stop=false evaluation.train_early_stop=false "env.out_root=$out")
+printf -v argv '%q ' "${args[@]}"
+tmux -L "$session" -f /dev/null new-session -d -s "$session" -n searchqa -c "$repo" \
+  "umask 077; tmux set-option -w remain-on-exit on && mkdir -- $(printf '%q' "$out") && exec $argv"
+```
+
+在结果目录中，`config.json` 保存生效参数，`history.json` 保存训练轨迹和逐步 token 消耗。训练结束后，dev 选出的最佳 skill 的逐题 test 答卷在 `test_eval/results.jsonl`，最后一步 skill 的逐题答卷在 `test_eval_final/results.jsonl`，汇总见 `summary.json`。
