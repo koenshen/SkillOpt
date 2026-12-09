@@ -36,12 +36,52 @@ def isolate_backend_state(monkeypatch: pytest.MonkeyPatch):
     target_config = vars(backend.TARGET_CONFIG).copy()
     backend.reset_token_tracker()
     yield
+    backend.set_step_usage_path(None)
     backend.reset_token_tracker()
     vars(backend.OPTIMIZER_CONFIG).update(optimizer_config)
     vars(backend.TARGET_CONFIG).update(target_config)
     backend_config.set_optimizer_backend(optimizer_backend)
     backend_config.set_target_backend(target_backend)
     backend._reset_clients()
+
+
+def test_step_usage_follows_request_and_survives_resume(tmp_path, monkeypatch):
+    previous = tmp_path / "step01.jsonl"
+    following = tmp_path / "step02.jsonl"
+
+    class LateResponse(_CompletionRecorder):
+        def create(self, **kwargs):
+            backend.set_step_usage_path(following)
+            return super().create(**kwargs)
+
+    monkeypatch.setattr(backend, "_get_client", lambda role: _Client(LateResponse()))
+    backend.set_step_usage_path(previous, selection=True)
+    backend.chat_target("system", "user", stage="rollout", retries=1)
+    assert backend.read_step_usage(following) == {}
+    single = {"rollout": {"calls": 1, "prompt_tokens": 2, "completion_tokens": 3}}
+    assert backend.read_step_usage(previous, selection_only=True) == single
+
+    backend.set_step_usage_path(None)
+    backend.set_step_usage_path(previous)
+    backend.chat_target("system", "user", stage="rollout", retries=1)
+    assert backend.read_step_usage(previous, selection_only=True) == single
+    assert backend.read_step_usage(previous) == {
+        "rollout": {"calls": 2, "prompt_tokens": 4, "completion_tokens": 6}
+    }
+
+
+def test_step_usage_write_failure_does_not_resend_request(tmp_path, monkeypatch):
+    recorder = _CompletionRecorder()
+    monkeypatch.setattr(backend, "_get_client", lambda role: _Client(recorder))
+    backend.set_step_usage_path(tmp_path / "step.jsonl")
+
+    def disk_full(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(backend, "_append_step_usage", disk_full)
+    with pytest.raises(OSError, match="disk full"):
+        backend.chat_target("system", "user", retries=3)
+    assert len(recorder.calls) == 1
 
 
 def test_configure_preserves_role_specific_values() -> None:

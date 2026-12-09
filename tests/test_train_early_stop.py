@@ -156,7 +156,7 @@ class _FakeAdapter:
         return [{"source_type": "failure", "batch_size": 1, "patch": {"edits": [{"op": "add"}]}}]
 
 
-def _run(tmp_path, monkeypatch, **overrides):
+def _run(tmp_path, monkeypatch, *, adapter=None, **overrides):
     import skillopt.engine.trainer as tm
 
     for name in (
@@ -187,7 +187,8 @@ def _run(tmp_path, monkeypatch, **overrides):
         "eval_test": False, "use_slow_update": False, "use_meta_skill": False,
     }
     cfg.update(overrides)
-    adapter = _FakeAdapter()
+    if adapter is None:
+        adapter = _FakeAdapter()
     tm.ReflACTTrainer(cfg, adapter).train()
     with open(tmp_path / "history.json") as f:
         history = json.load(f)

@@ -23,6 +23,7 @@ import time
 from collections import defaultdict
 
 from skillopt.datasets.base import BatchSpec
+from skillopt.engine.train_sampling import TrainItemSampler
 from skillopt.envs.base import EnvAdapter
 from skillopt.evaluation.early_stop import evaluate_with_early_stop, update_history
 from skillopt.evaluation.gate import GateResult, evaluate_gate, select_gate_score
@@ -89,6 +90,7 @@ from skillopt.model import (
     set_optimizer_deployment,
 )
 from skillopt.model.common import normalize_backend_name
+from skillopt.model.openai_compatible_backend import read_step_usage, set_step_usage_path
 from skillopt.utils import compute_score, skill_hash
 
 
@@ -371,9 +373,23 @@ def _load_history(out_root: str) -> list[dict]:
 
 
 def _save_history(out_root: str, history: list[dict]) -> None:
-    path = os.path.join(out_root, "history.json")
-    with open(path, "w") as f:
-        json.dump(history, f, ensure_ascii=False, indent=2)
+    _save_checkpoint_json(os.path.join(out_root, "history.json"), history)
+
+
+def _save_checkpoint_json(path: str, value: dict | list) -> None:
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(value, f, ensure_ascii=False, indent=2)
+    os.replace(path + ".tmp", path)
+
+
+def _token_delta(before: dict, after: dict) -> dict:
+    return {
+        stage: {
+            key: usage.get(key, 0) - before.get(stage, {}).get(key, 0)
+            for key in ("calls", "prompt_tokens", "completion_tokens")
+        }
+        for stage, usage in after.items() if stage != "_total"
+    }
 
 
 def _save_skill(out_root: str, step: int, content: str) -> None:
@@ -438,9 +454,7 @@ def _load_runtime_state(out_root: str) -> dict | None:
 
 
 def _save_runtime_state(out_root: str, state: dict) -> None:
-    path = os.path.join(out_root, "runtime_state.json")
-    with open(path, "w") as f:
-        json.dump(state, f, ensure_ascii=False, indent=2)
+    _save_checkpoint_json(os.path.join(out_root, "runtime_state.json"), state)
 
 
 def _resolve_train_size(cfg: dict, dataloader) -> int:
@@ -724,6 +738,12 @@ class ReflACTTrainer:
 
     def train(self) -> dict:
         """Execute the full ReflACT training loop. Returns summary dict."""
+        try:
+            return self._train()
+        finally:
+            set_step_usage_path(None)
+
+    def _train(self) -> dict:
         cfg = self.cfg
         adapter = self.adapter
         out_root = cfg["out_root"]
@@ -937,6 +957,15 @@ class ReflACTTrainer:
         if "qwen_chat" in (cfg.get("optimizer_backend"), cfg.get("target_backend"), cfg.get("backend")):
             cfg["resolved_qwen_thinking_modes"] = get_qwen_thinking_modes()
 
+        sampling_mode = cfg.get("sampling_mode", "all")
+        train_sampler = None
+        if sampling_mode != "all":
+            if dataloader is None:
+                raise ValueError("Training item sampling requires a dataset-backed training batch")
+            train_sampler = TrainItemSampler(cfg, out_root)
+        elif os.path.exists(os.path.join(out_root, "training_sampling.json")):
+            raise ValueError("This run used training sampling. Resume with its recorded configuration.")
+
         # Save config after deriving runtime values.
         with open(os.path.join(out_root, "config.json"), "w") as f:
             json.dump(_redact_cfg(cfg), f, indent=2, ensure_ascii=False)
@@ -994,8 +1023,11 @@ class ReflACTTrainer:
                     best_skill = f.read()
             else:
                 best_skill = current_skill
-            current_score = float(runtime_state.get("current_score", -1.0) or -1.0)
-            best_score = float(runtime_state.get("best_score", current_score) or current_score)
+            if train_sampler is not None and "sampling_current_skill" in runtime_state:
+                current_skill = runtime_state["sampling_current_skill"]
+                best_skill = runtime_state["sampling_best_skill"]
+            current_score = float(runtime_state.get("current_score", -1.0))
+            best_score = float(runtime_state.get("best_score", current_score))
             best_step = runtime_state.get("best_step", last_step)
             current_origin = str(
                 runtime_state.get("current_origin")
@@ -1040,6 +1072,11 @@ class ReflACTTrainer:
             best_origin = "initial_skill"
             resume_from = 1
 
+        if train_sampler is not None:
+            # A crash can leave history one write ahead of runtime_state.
+            history = [rec for rec in history if rec["step"] < resume_from]
+            train_sampler.restore(history, resume_from - 1)
+
         _save_skill(out_root, 0, skill_init)
 
         use_skill_aware = cfg.get("use_skill_aware_reflection", False)
@@ -1075,13 +1112,19 @@ class ReflACTTrainer:
             }
             if train_es_stopped_at is not None:
                 state["train_early_stopped_at"] = train_es_stopped_at
+            if train_sampler is not None:
+                # The human-readable skill files can be one write ahead of the
+                # committed step after an interruption, including at epoch end.
+                state["sampling_current_skill"] = current_skill
+                state["sampling_best_skill"] = best_skill
             _save_runtime_state(out_root, state)
 
         # ── Selection cache ──────────────────────────────────────────────
         sel_cache: dict[str, tuple[float, float]] = {}
         for rec in history:
             sh = rec.get("candidate_hash", "")
-            if sh and rec.get("selection_hard") is not None:
+            partial = (rec.get("selection_early_stop") or {}).get("stopped")
+            if sh and rec.get("selection_hard") is not None and not partial:
                 sel_cache[sh] = (rec["selection_hard"], rec["selection_soft"])
 
         # ── Baseline evaluation on selection set ─────────────────────────
@@ -1181,9 +1224,10 @@ class ReflACTTrainer:
         sel_history: dict[str, list[float]] = {}
         if sel_early_stop:
             hist_files = [os.path.join(out_root, "selection_eval_baseline", "results.jsonl")]
-            hist_files += sorted(glob.glob(
-                os.path.join(out_root, "steps", "step_*", "selection_eval", "results.jsonl")
-            ))
+            hist_files += [
+                os.path.join(out_root, "steps", f"step_{rec['step']:04d}", "selection_eval", "results.jsonl")
+                for rec in history
+            ]
             for path in hist_files:
                 if not os.path.exists(path):
                     continue
@@ -1327,6 +1371,13 @@ class ReflACTTrainer:
             # Step buffer: accumulates per-step context (failure patterns +
             # rejected edits) within this epoch so optimizers see full history.
             step_buffer: list[dict] = []
+            if train_sampler is not None and resume_from > 1:
+                for rec in history:
+                    if rec.get("epoch") == epoch and rec["step"] < resume_from:
+                        digest = os.path.join(out_root, "steps", f"step_{rec['step']:04d}", "trajectory_digest.json")
+                        if os.path.isfile(digest):
+                            with open(digest, encoding="utf-8") as f:
+                                step_buffer.append(json.load(f))
             active_meta_skill = (
                 _load_meta_skill_content(out_root, epoch - 1)
                 if cfg.get("use_meta_skill", False)
@@ -1353,6 +1404,16 @@ class ReflACTTrainer:
                 os.makedirs(step_dir, exist_ok=True)
 
                 tokens_before = get_token_summary()
+                usage_path = None
+                if train_sampler is not None and optimizer_backend == target_backend == "openai_compatible":
+                    usage_path = os.path.join(step_dir, "token_usage.jsonl")
+                    set_step_usage_path(usage_path)
+
+                def finish_step_tokens() -> dict:
+                    if usage_path is not None:
+                        set_step_usage_path(None)
+                        return read_step_usage(usage_path)
+                    return _token_delta(tokens_before, get_token_summary())
 
                 print(
                     f"\n  [STEP {global_step}/{total_steps}] "
@@ -1379,8 +1440,19 @@ class ReflACTTrainer:
 
                 for a in range(accumulation):
                     batch_idx = step_in_epoch * accumulation + a
+                    batch_dir = os.path.join(step_dir, f"batch_{a}") if accumulation > 1 else step_dir
                     if dataloader is not None:
                         batch_spec = epoch_batches[batch_idx]
+                        if train_sampler is not None:
+                            batch_spec, plan = train_sampler.select(
+                                batch_spec, epoch=epoch, step=global_step, microbatch=a,
+                                batch_dir=batch_dir, skill_hash=skill_hash(current_skill),
+                            )
+                            if batch_spec.batch_size == 0:
+                                step_rec.setdefault("training_sampling", []).append(
+                                    train_sampler.observe(plan, [])
+                                )
+                                continue
                         train_env, train_n, batch_seed = _build_train_env(batch_spec)
                     else:
                         batch_seed = shuffled_seeds[batch_idx]
@@ -1390,12 +1462,6 @@ class ReflACTTrainer:
                             out_root=out_root,
                         )
                         train_n = len(train_env) if hasattr(train_env, "__len__") else batch_size
-
-                    # Directory routing
-                    if accumulation > 1:
-                        batch_dir = os.path.join(step_dir, f"batch_{a}")
-                    else:
-                        batch_dir = step_dir
 
                     rollout_dir = os.path.join(batch_dir, "rollout")
                     patches_dir = os.path.join(batch_dir, "patches")
@@ -1407,6 +1473,10 @@ class ReflACTTrainer:
                         train_env, current_skill, rollout_dir,
                         use_eval_feedback=True,
                     )
+                    if train_sampler is not None:
+                        step_rec.setdefault("training_sampling", []).append(
+                            train_sampler.observe(plan, rollout_results)
+                        )
                     r_hard, r_soft = compute_score(rollout_results)
                     total_rollout_time += time.time() - t_phase
                     all_rollout_results.extend(rollout_results)
@@ -1487,6 +1557,7 @@ class ReflACTTrainer:
                             current_skill, all_raw_patches, step_rec, step_dir, cfg,
                         )
                     step_rec["action"] = "skip_no_patches"
+                    step_rec["tokens"] = finish_step_tokens()
                     step_rec["current_score"] = current_score
                     step_rec["best_score"] = best_score
                     step_rec["best_step"] = best_step
@@ -1684,6 +1755,7 @@ class ReflACTTrainer:
                             current_skill, all_raw_patches, step_rec, step_dir, cfg,
                         )
                     step_rec["action"] = "skip_no_rewrite"
+                    step_rec["tokens"] = finish_step_tokens()
                     step_rec["current_score"] = current_score
                     step_rec["best_score"] = best_score
                     step_rec["best_step"] = best_step
@@ -1708,6 +1780,8 @@ class ReflACTTrainer:
                 # ⑥ EVALUATE ───────────────────────────────────────────────
                 t_phase = time.time()
                 tokens_before_eval = get_token_summary()
+                if usage_path is not None:
+                    set_step_usage_path(usage_path, selection=True)
                 sel_es_outcome = None
                 sel_results = None  # stays None on a cache hit
                 if cand_hash in sel_cache:
@@ -1769,15 +1843,11 @@ class ReflACTTrainer:
                         "batches": sel_es_outcome.batches,
                     }
                 tokens_after_eval = get_token_summary()
-                step_rec["tokens_selection_eval"] = {
-                    stage: {
-                        k: tokens_after_eval[stage].get(k, 0)
-                        - tokens_before_eval.get(stage, {}).get(k, 0)
-                        for k in ("calls", "prompt_tokens", "completion_tokens")
-                    }
-                    for stage in tokens_after_eval
-                    if stage != "_total"
-                }
+                if usage_path is not None:
+                    set_step_usage_path(usage_path)
+                    step_rec["tokens_selection_eval"] = read_step_usage(usage_path, selection_only=True)
+                else:
+                    step_rec["tokens_selection_eval"] = _token_delta(tokens_before_eval, tokens_after_eval)
 
                 gate = evaluate_gate(
                     candidate_skill=candidate_skill,
@@ -1933,21 +2003,7 @@ class ReflACTTrainer:
                     json.dump(buf_entry, f, indent=2, ensure_ascii=False)
 
                 # ── Token snapshot ───────────────────────────────────────
-                tokens_after = get_token_summary()
-                step_tokens: dict = {}
-                for stage in tokens_after:
-                    if stage == "_total":
-                        continue
-                    after = tokens_after[stage]
-                    before = tokens_before.get(stage, {})
-                    step_tokens[stage] = {
-                        "calls": after.get("calls", 0) - before.get("calls", 0),
-                        "prompt_tokens": after.get("prompt_tokens", 0)
-                        - before.get("prompt_tokens", 0),
-                        "completion_tokens": after.get("completion_tokens", 0)
-                        - before.get("completion_tokens", 0),
-                    }
-                step_rec["tokens"] = step_tokens
+                step_rec["tokens"] = finish_step_tokens()
 
                 # ── Save state ───────────────────────────────────────────
                 step_rec["current_score"] = current_score
@@ -2697,6 +2753,14 @@ class ReflACTTrainer:
         n_skip = sum(1 for h in history if h.get("action") == "skip_no_patches")
 
         token_summary = get_token_summary()
+        if train_sampler is not None and optimizer_backend == target_backend == "openai_compatible":
+            # Include recorded responses from interrupted attempts and late
+            # completions that arrived after a step's original snapshot.
+            for rec in history:
+                receipt = os.path.join(out_root, "steps", f"step_{rec['step']:04d}", "token_usage.jsonl")
+                rec["tokens"] = read_step_usage(receipt)
+                rec["tokens_selection_eval"] = read_step_usage(receipt, selection_only=True)
+            _save_history(out_root, history)
 
         # Epoch-level statistics
         epoch_stats = []
@@ -2749,6 +2813,19 @@ class ReflACTTrainer:
             "total_wall_time_s": round(total_wall, 1),
             "token_summary": token_summary,
         }
+        if train_sampler is not None:
+            batches = [b for rec in history for b in rec["training_sampling"]]
+            summary["training_sampling"] = {
+                "mode": sampling_mode,
+                "easy_keep_ratio": train_sampler.q,
+                "scheduled": sum(b["scheduled_count"] for b in batches),
+                "selected": sum(b["selected_count"] for b in batches),
+                "ever_wrong": len(train_sampler.ever_wrong),
+                "step_train_dev_tokens": {
+                    key: sum(stage[key] for rec in history for stage in rec["tokens"].values())
+                    for key in ("prompt_tokens", "completion_tokens")
+                },
+            }
         if cfg.get("train_early_stop", False):
             summary["train_early_stop"] = {
                 "enabled": train_es_on,

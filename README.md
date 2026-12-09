@@ -1712,3 +1712,63 @@ tmux -L "$session" -f /dev/null new-session -d -s "$session" -n triviaqa -c "$re
 ```
 
 在结果目录内，`manifest.json` 和 `effective_config.yaml` 记录代码版本、数据和生效配置，`train/history.json` 记录已完成的训练步。训练结束后，`delivery.json` 标识按 dev 选定并冻结的 skill；程序自动评测一次全部 1,000 道 test，逐题答卷在 `test/results.jsonl`，EM/F1 在 `summary.json`。训练＋dev 的 LLM token 读 `phase_token_usage.json` 的 `train_dev.llm.total_tokens`，test 单独读 `test.llm.total_tokens`。
+
+## SearchQA 训练题采样与配对随机对照
+
+正式对照使用固定的 400 道 train、200 道 dev 和 1,400 道 test。每轮按原版计划分 10 批，每批原定 40 题，共 4 轮、40 步。采样发生在常规训练步的模型调用前。
+
+| 组名 | `train.sampling_mode` | 训练取题 | dev 评估 |
+|---|---|---|---|
+| `full` | `all` | 全部 | 完整 dev |
+| `mild` | `all` | 全部 | 温和早停，每批 4 题 |
+| `history` | `history` | 历史错题并集＋抽查历史全对题 | 温和早停，每批 4 题 |
+| `random` | `random` | 从同一原定批次中均匀抽取与 `history` 组数量相同的题 | 温和早停，每批 4 题 |
+
+`history` 首轮覆盖全部训练题。后续各轮必选本次运行中曾有一次有效错答的题，以及尚无有效作答的题。设原定批次中有 `C` 道历次有效作答均正确的题，从中无放回随机抽取 `ceil(q × C)` 道，默认 `q=0.25`。超时、请求异常和跳过均保留先前的有效记录。历史错题本次答对时，反思模型看到的是正确轨迹，之后遇到该题仍然必选。
+
+`random` 使用独立的 skill、答卷和抽样随机数，只从配对 `history` 输出目录读取每批的抽样数量与批次校验信息。配对的两组使用同一份 split、seed、训练批次、`q` 和模型配置，可依次启动或并行启动。并行时，`train.sampling_wait_seconds` 指定等待当前批次数量的最长秒数，默认 1800。
+
+以下为 CPU 上的 Bash 复现配置。先导出有效的 `OPENAI_COMPATIBLE_API_KEY`。同一次对照共享 `group_dir`，每组在其中使用独立目录。
+
+```bash
+cd /mnt/sdd3/xuancheng/code/github/SkillOpt
+export OPENAI_COMPATIBLE_BASE_URL=https://api.siliconflow.cn/v1
+export OPENAI_COMPATIBLE_MODEL=zai-org/GLM-5.3-Flash
+export OPTIMIZER_OPENAI_COMPATIBLE_MAX_TOKENS=131072 TARGET_OPENAI_COMPATIBLE_MAX_TOKENS=131072
+export SKILLOPT_WORKERS=24
+mkdir -p outputs
+group_dir=$(mktemp -d "$PWD/outputs/searchqa_GLM-5.3-Flash_$(TZ=Asia/Shanghai date +%Y%m%d_%H%M%S)_XXXXXX")
+
+run_arm() {
+  local arm="$1" mode=all mild=true
+  local -a paired=()
+  case "$arm" in
+    full) mild=false ;;
+    mild) ;;
+    history) mode=history ;;
+    random) mode=random; paired=("train.sampling_reference=$group_dir/history") ;;
+    *) return 2 ;;
+  esac
+  mkdir "$group_dir/$arm" || return 1
+  .venv/bin/python -Bu scripts/train.py --config configs/searchqa/default.yaml --cfg-options \
+    model.backend=openai_compatible model.optimizer_backend=openai_compatible model.target_backend=openai_compatible \
+    "model.target=$OPENAI_COMPATIBLE_MODEL" "model.optimizer=$OPENAI_COMPATIBLE_MODEL" \
+    env.split_dir=data/searchqa_split "env.workers=$SKILLOPT_WORKERS" \
+    "env.max_completion_tokens=$TARGET_OPENAI_COMPATIBLE_MAX_TOKENS" \
+    "train.sampling_mode=$mode" train.easy_keep_ratio=0.25 "${paired[@]}" \
+    "evaluation.selection_early_stop=$mild" evaluation.selection_early_stop_batch=4 \
+    evaluation.train_early_stop=false "env.out_root=$group_dir/$arm"
+}
+```
+
+四组分别使用 `run_arm full`、`run_arm mild`、`run_arm history`、`run_arm random`。在同一 shell 中并行启动配对两组时，先用 `run_arm history &`，再用 `run_arm random &`。两者共用上面生成的目录变量。角色环境变量设置输出上限，实际 `max_tokens` 取该上限与调用方预算中的较小值，标准 patch 反思调用的预算为 16,384。
+
+比较 `history` 和 `random` 时同时报告各步实际作答数、训练＋dev 的输入/输出 token 和最终 test EM/F1。逐步成本取 `history.json` 各步 `tokens`，其中已包含候选 dev 费用，`tokens_selection_eval` 用于查看该部分明细。
+
+每个采样批次在发出请求前保存 `train_sampling_plan.json`，包括题目 ID、选择原因、抽样种子和作答 skill 的指纹。配对随机组读取 `training_counts/` 下的题数记录。两种采样模式在双方均使用 `openai_compatible` 后端时，按步将服务端返回的输入、输出用量记入 `token_usage.jsonl`。恢复后用这些回执汇总本步的各次调用；最终 `summary.json → training_sampling` 提供原定题数、实际入选题数以及步内训练＋dev 成本。
+
+小规模 GLM 验收可运行以下命令。使用与上面相同的环境变量，将 `<new-dir>` 换成一个尚不存在的目录。验收从固定 split 取 6 道训练题和 8 道 dev 题，分别跑 2 步历史采样和 2 步配对随机采样，核对后生成 `acceptance.json`。
+
+```bash
+.venv/bin/python -B tests/smoke_searchqa_training_sampling.py --split-dir data/searchqa_split --out-root '<new-dir>'
+```

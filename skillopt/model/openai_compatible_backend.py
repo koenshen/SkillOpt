@@ -24,11 +24,13 @@ it can be selected as the optimizer and/or target backend and routed through
 """
 from __future__ import annotations
 
+import json
 import os
 import random
 import threading
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from openai import OpenAI
@@ -105,6 +107,50 @@ tracker = TokenTracker()
 
 _optimizer_client: OpenAI | None = None
 _target_client: OpenAI | None = None
+
+
+# One trainer per process. The request takes a snapshot of the active step
+# before entering the SDK, including when the response arrives after a timeout
+# in another training worker.
+_step_usage_lock = threading.Lock()
+_step_usage: tuple[Path, bool] | None = None
+
+
+def set_step_usage_path(path: str | Path | None, *, selection: bool = False) -> None:
+    """Journal successful calls in this step, or disable journaling with None."""
+    global _step_usage
+    with _step_usage_lock:
+        if path is None:
+            _step_usage = None
+        else:
+            journal = Path(path)
+            journal.touch(exist_ok=True)
+            _step_usage = (journal, selection)
+
+
+def _append_step_usage(destination: tuple[Path, bool], stage: str, usage: dict[str, int]) -> None:
+    journal, selection = destination
+    entry = {
+        "stage": stage, "selection": selection,
+        "prompt_tokens": usage["prompt_tokens"], "completion_tokens": usage["completion_tokens"],
+    }
+    with _step_usage_lock, journal.open("a", encoding="utf-8") as out:
+        out.write(json.dumps(entry, separators=(",", ":")) + "\n")
+
+
+def read_step_usage(path: str | Path, *, selection_only: bool = False) -> dict[str, dict[str, int]]:
+    """Sum response receipts from this step across all attempts and restarts."""
+    totals: dict[str, dict[str, int]] = {}
+    with _step_usage_lock, Path(path).open(encoding="utf-8") as source:
+        for line in source:
+            entry = json.loads(line)
+            if selection_only and not entry["selection"]:
+                continue
+            row = totals.setdefault(entry["stage"], {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0})
+            row["calls"] += 1
+            row["prompt_tokens"] += entry["prompt_tokens"]
+            row["completion_tokens"] += entry["completion_tokens"]
+    return totals
 
 
 def _config_for(role: str) -> OpenAICompatibleConfig:
@@ -205,6 +251,8 @@ def _chat_messages_impl(
     deployment: str | None = None,
     timeout: float | None = None,
 ) -> tuple[Any, dict[str, int]]:
+    with _step_usage_lock:
+        usage_destination = _step_usage
     config = _config_for(role)
     client = _get_client(role)
     kwargs: dict[str, Any] = {
@@ -248,9 +296,7 @@ def _chat_messages_impl(
                 usage_info["prompt_tokens"],
                 usage_info["completion_tokens"],
             )
-            if return_message:
-                return compat_message_from_chat_message(message), usage_info
-            return text, usage_info
+            result = compat_message_from_chat_message(message) if return_message else text
         except Exception as e:  # noqa: BLE001
             last_err = e
             if _is_rate_limited(e) and rate_limit_waited < rate_limit_budget:
@@ -261,6 +307,11 @@ def _chat_messages_impl(
                 continue
             time.sleep(min(2 ** attempt, 30))
             attempt += 1
+        else:
+            # A local storage failure must not repeat a successful paid call.
+            if usage_destination is not None:
+                _append_step_usage(usage_destination, stage, usage_info)
+            return result, usage_info
     raise RuntimeError(
         f"OpenAI-compatible chat call failed after {retries} retries: {last_err}"
     )
