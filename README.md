@@ -1,58 +1,8 @@
-# SkillOpt · SearchQA
-
-## 第一部分　合作者按顺序执行（Bash）
-
-**1．克隆最新 main**
-
-```bash
-git clone --depth 1 --branch main https://github.com/koenshen/SkillOpt.git SkillOpt-searchqa
-cd SkillOpt-searchqa
-```
-
-**2．安装 uv 0.11.14、Python 3.11.15、锁定依赖和 tmux**
-
-```bash
-bash scripts/searchqa_collab/setup.sh
-```
-
-**3．自动准备并校验 SearchQA（400 train / 200 dev / 1,400 test）**
-
-```bash
-.venv/bin/python -B scripts/searchqa_collab/data.py
-```
-
-**4．输入你的 OpenAI 兼容 API 信息**
-
-```bash
-read -rp 'Base URL（含 /v1）: ' OPENAI_COMPATIBLE_BASE_URL
-read -rp '完整模型 ID: ' OPENAI_COMPATIBLE_MODEL
-read -rsp 'API key: ' OPENAI_COMPATIBLE_API_KEY; printf '\n'
-export OPENAI_COMPATIBLE_BASE_URL OPENAI_COMPATIBLE_MODEL OPENAI_COMPATIBLE_API_KEY
-```
-
-**5．启动四个独立 tmux（默认正式实验，每组 24 并发）**
-
-```bash
-# 仅做小规模验收时，先执行：export SKILLOPT_PROFILE=smoke
-BATCH_DIR="$(.venv/bin/python -B scripts/searchqa_collab/run.py start --profile "${SKILLOPT_PROFILE:-full}")" &&
-  printf '本批结果目录：%s\n' "$BATCH_DIR"
-```
-
-**6．查看本批进度；四组结束后打包，将打印的 .tar.gz 和 .sha256 发回**
-
-```bash
-# 重新登录后可直接复制启动时打印的、带本批绝对路径的两条命令。
-.venv/bin/python -B scripts/searchqa_collab/run.py status "$BATCH_DIR"
-.venv/bin/python -B scripts/searchqa_collab/pack.py "$BATCH_DIR"
-```
-
----
-
-## 第二部分　维护者运行日志
+# SkillOpt · SearchQA 四组训练对照
 
 本批使用硅基流动的 `zai-org/GLM-5.3-Flash` 同时承担答题和优化。北京时间 **2026-12-10 05:30:57** 在 CPU 启动四组正式实验，批次号为 `20261210_053057`。四组均已通过启动核查，训练进程存活且初始 dev 已收到有效答卷。启动代码为 [`5221e71`](https://github.com/koenshen/SkillOpt/tree/5221e71f6c2ce655d017d3e9c15385714d233570)。
 
-### 本批运行位置
+## 本批运行位置
 
 服务器通过 `ssh cpu` 访问。每组使用一个独立的 tmux 会话和同名 socket。表中路径是 CPU 上已核实存在的绝对路径。
 
@@ -63,14 +13,14 @@ BATCH_DIR="$(.venv/bin/python -B scripts/searchqa_collab/run.py start --profile 
 | 温和＋OHEM | 温和 | 历史错题必选，历史全对题抽 25% | `skillopt-searchqa-glm53f-20261210_053057-ohem_q025` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_GLM-5.3-Flash_20261210_053057_ohem_q025` |
 | 温和＋配对随机 | 温和 | 按 OHEM 本步入选数均匀抽题 | `skillopt-searchqa-glm53f-20261210_053057-random_matched_q025` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_GLM-5.3-Flash_20261210_053057_random_matched_q025` |
 
-### 实验配置
+## 实验配置
 
 - 数据目录为 `/mnt/sdd3/xuancheng/code/github/SkillOpt/data/searchqa_split`。400 道 train、200 道 dev、1,400 道 test，题目 ID 和顺序已与仓库的固定划分核对。
 - 每轮 10 步 × 4 个 epoch，共 40 步。每步原定 40 题，seed 为 42。四组均关闭整段训练早停，训练完成后自动执行固定 test。每组答题和反思的 worker 上限均为 24。
 - 温和 dev 验证按历史难度排序，每批 4 题。OHEM 首轮全答，之后保留所有曾有效答错的题及尚无有效记录的题，对本批历次有效作答全对的 `C` 道题均匀抽取 `ceil(0.25 × C)` 道。一次答错即持续必选。配对随机组从同一步原定批次中独立抽取相同数量，配对来源是表中的本批 OHEM 目录。
 - 两个角色的 API 输出上限为 131,072，答题调用预算也设为 131,072。各优化器调用沿用原生预算，例如标准 patch 反思请求 16,384。模型沿用网关默认 thinking。
 
-### 复现启动命令
+## 复现启动命令
 
 在 Mac 执行 `ssh cpu`，进入 CPU 的 Bash。若当前 shell 尚未导出硅基流动密钥，可先执行以下命令，在无回显的提示中输入。
 
@@ -137,7 +87,7 @@ for arm in "${arms[@]}"; do
 done
 ```
 
-### 查看进度和结果
+## 查看进度和结果
 
 在 CPU 上，以原版组为例：
 
