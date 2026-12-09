@@ -74,7 +74,7 @@ export OPTIMIZER_OPENAI_COMPATIBLE_MAX_TOKENS=131072
 export TARGET_OPENAI_COMPATIBLE_MAX_TOKENS=131072
 ```
 
-### 5. 启动四组独立 tmux
+### 5. 启动四组 SearchQA 实验（一次运行开启 4 个独立 tmux 会话）
 
 四组分别为原版、仅温和、温和＋OHEM、温和＋配对随机抽题。每组答题和反思并发均为 24，各跑 40 个训练步，结束后自动评测固定的 1,400 道 test。四组都会使用第 4 步填写的 API。
 
