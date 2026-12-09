@@ -1,5 +1,133 @@
 # SkillOpt · SearchQA 四组训练对照
 
+## 第一部分　合作者运行步骤
+
+请在已安装 `git`、`uv` 和 `tmux` 的 Linux 机器上，使用同一个 Bash 终端按顺序执行。
+
+### 1. 克隆最新 main
+
+```bash
+git clone --branch main --single-branch https://github.com/koenshen/SkillOpt.git
+cd SkillOpt
+
+REPO="$(pwd -P)"
+git rev-parse HEAD
+```
+
+### 2. 安装 Python 和依赖
+
+```bash
+uv python install 3.11.15
+uv venv --python 3.11.15 .venv
+uv pip install --python .venv/bin/python -r requirements.txt -e '.[searchqa]'
+```
+
+实际安装版本会在第 5 步保存到本批结果目录。
+
+### 3. 下载并校验 SearchQA 数据
+
+```bash
+.venv/bin/python scripts/materialize_searchqa.py
+```
+
+下载完成后，复制下面整段。看到 `train: 400 OK`、`val: 200 OK`、`test: 1400 OK` 后继续。
+
+```bash
+.venv/bin/python - <<'PY'
+import hashlib
+import json
+from pathlib import Path
+
+expected = {
+    "train": (400,  "ccbe23adfb616a13df6e407839a8720d5bf5c3a63f8854e290c323f2d890bfcd"),
+    "val":   (200,  "ff503ed9e7cf1f8b54823bb8d19cf7eb93678931acd07e09ea687b88a6ff2798"),
+    "test":  (1400, "d466de45dd83dc4f3a9e4c3d02f7c63961d86cc66862fb4930e6226ef6f6f0c0"),
+}
+
+for split, (count, fingerprint) in expected.items():
+    rows = json.loads(Path(f"data/searchqa_split/{split}/items.json").read_text())
+    manifest = json.loads(Path(f"data/searchqa_id_split/{split}/items.json").read_text())
+
+    if len(rows) != count or [r["id"] for r in rows] != [r["id"] for r in manifest]:
+        raise SystemExit(f"{split}: 题数、ID 或顺序不符")
+
+    data = [{k: r[k] for k in ("id", "question", "context", "answers")} for r in rows]
+    raw = json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+    if hashlib.sha256(raw).hexdigest() != fingerprint:
+        raise SystemExit(f"{split}: 题面、搜索片段或答案不符")
+
+    print(f"{split}: {count} OK")
+PY
+```
+
+### 4. 填写你的 LLM API 信息
+
+把前两行替换成你的 API 地址和完整模型 ID。执行后按提示输入 API key。
+
+```bash
+export OPENAI_COMPATIBLE_BASE_URL='https://api.siliconflow.cn/v1'
+export OPENAI_COMPATIBLE_MODEL='zai-org/GLM-5.3-Flash'
+read -rsp 'API key: ' OPENAI_COMPATIBLE_API_KEY; echo
+export OPENAI_COMPATIBLE_API_KEY
+
+export OPTIMIZER_OPENAI_COMPATIBLE_MAX_TOKENS=131072
+export TARGET_OPENAI_COMPATIBLE_MAX_TOKENS=131072
+```
+
+### 5. 启动四组独立 tmux
+
+四组分别为原版、仅温和、温和＋OHEM、温和＋配对随机抽题。每组答题和反思并发均为 24，各跑 40 个训练步，结束后自动评测固定的 1,400 道 test。四组都会使用第 4 步填写的 API。
+
+```bash
+REPO="$PWD"
+MODEL_DIR="${OPENAI_COMPATIBLE_MODEL//\//-}"
+STAMP="$(date +%Y%m%d_%H%M%S)"
+
+mkdir -p "$REPO/outputs"
+BATCH_DIR="$(mktemp -d "$REPO/outputs/searchqa_${MODEL_DIR}_${STAMP}_XXXXXX")"
+git rev-parse HEAD > "$BATCH_DIR/commit.txt"
+uv pip freeze --python "$REPO/.venv/bin/python" > "$BATCH_DIR/environment.txt"
+
+launch_arm() {
+  local arm="$1" mode="$2" mild="$3"
+  shift 3
+  local out="$BATCH_DIR/$arm"
+  local session="searchqa-${STAMP}-${BATCH_DIR##*_}-${arm}"
+  mkdir "$out" || return 1
+
+  tmux -L "$session" new-session -d -s "$session" -c "$REPO" \
+    bash -c 'log=$1; shift; exec "$@" > "$log" 2>&1' \
+    _ "$out/run.log" \
+    "$REPO/.venv/bin/python" -Bu scripts/train.py \
+    --config configs/searchqa/default.yaml --cfg-options \
+    model.backend=openai_compatible \
+    model.optimizer_backend=openai_compatible model.target_backend=openai_compatible \
+    "model.optimizer=$OPENAI_COMPATIBLE_MODEL" "model.target=$OPENAI_COMPATIBLE_MODEL" \
+    "env.split_dir=$REPO/data/searchqa_split" "env.out_root=$out" \
+    env.workers=24 gradient.analyst_workers=24 env.max_completion_tokens=131072 \
+    train.num_epochs=4 train.train_size=400 train.batch_size=40 train.accumulation=1 train.seed=42 \
+    "train.sampling_mode=$mode" train.easy_keep_ratio=0.25 \
+    "evaluation.selection_early_stop=$mild" evaluation.selection_early_stop_batch=4 \
+    evaluation.train_early_stop=false evaluation.eval_test=true \
+    "$@" || return 1
+
+  printf '%s\t%s\t%s\n' "$arm" "$session" "$out" | tee -a "$BATCH_DIR/sessions.tsv"
+}
+
+launch_arm full    all     false
+launch_arm mild    all     true
+launch_arm history history true
+launch_arm random  random  true "train.sampling_reference=$BATCH_DIR/history"
+
+printf '\n请记住本批结果目录：%s\n' "$BATCH_DIR"
+```
+
+等 `full/`、`mild/`、`history/`、`random/` 四组都生成了 `summary.json` 和 `test_eval/results.jsonl` 后，把**包含这四个子目录的整个 `BATCH_DIR`** 压缩成一个包，通过微信发给我。
+
+---
+
+## 第二部分　GLM 四组实验运行记录
+
 本批使用硅基流动的 `zai-org/GLM-5.3-Flash` 同时承担答题和优化。北京时间 **2026-12-10 05:30:57** 在 CPU 启动四组正式实验，批次号为 `20261210_053057`。四组均已通过启动核查，训练进程存活且初始 dev 已收到有效答卷。启动代码为 [`5221e71`](https://github.com/koenshen/SkillOpt/tree/5221e71f6c2ce655d017d3e9c15385714d233570)。
 
 ## 本批运行位置
