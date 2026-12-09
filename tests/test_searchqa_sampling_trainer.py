@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 from skillopt.engine import trainer
 from skillopt.envs.searchqa.adapter import SearchQAAdapter
 from skillopt.model.common import TokenTracker
@@ -32,6 +34,44 @@ class OfflineSearchQA(SearchQAAdapter):
         if Path(batch_dir).name == "step_0001":
             return []
         return [{"source_type": "failure", "patch": {"edits": [{"op": "add"}]}}]
+
+
+def test_interrupted_dev_cannot_supply_answers_for_a_new_candidate(tmp_path, monkeypatch):
+    class ResumeProbe(OfflineSearchQA):
+        def __init__(self, label, interrupt):
+            super().__init__()
+            self.label = label
+            self.interrupt = interrupt
+
+        def reflect(self, *args, **kwargs):
+            monkeypatch.setattr(trainer, "apply_patch_with_report", lambda skill, patch: (
+                skill + self.label, [{"status": "applied"}],
+            ))
+            return super().reflect(*args, **kwargs)
+
+        def rollout(self, env, skill, out_dir, **kwargs):
+            cache = Path(out_dir)
+            if cache.name == "selection_eval":
+                cache.mkdir(exist_ok=True)
+                owner = cache / "simulated_cached_answer"
+                if owner.exists():
+                    assert owner.read_text() == skill
+                owner.write_text(skill)
+                if self.interrupt:
+                    raise RuntimeError("interrupted after caching a dev answer")
+            return super().rollout(env, skill, out_dir, **kwargs)
+
+    settings = dict(env="searchqa", train_size=400, batch_size=200, num_epochs=1,
+                    selection_early_stop=True, selection_early_stop_batch=4, sel_env_num=8,
+                    sampling_mode="history", easy_keep_ratio=0.25)
+    with pytest.raises(RuntimeError, match="interrupted after caching"):
+        _run(tmp_path, monkeypatch, adapter=ResumeProbe("first attempt", True), **settings)
+    rows, summary, _ = _run(tmp_path, monkeypatch, adapter=ResumeProbe("next attempt", False), **settings)
+    assert len(rows) == summary["total_steps"] == 2
+    step = tmp_path / "steps/step_0002"
+    assert (step / "selection_eval/simulated_cached_answer").read_text().endswith("next attempt")
+    original, = step.glob("interrupted_dev/*/selection_eval/simulated_cached_answer")
+    assert original.read_text().endswith("first attempt")
 
 
 def test_searchqa_sampling_preserves_schedule_and_charges_skipped_steps(tmp_path, monkeypatch):

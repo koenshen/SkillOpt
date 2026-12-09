@@ -4,11 +4,30 @@ from dataclasses import replace
 import pytest
 
 from skillopt.datasets.base import BatchSpec
-from skillopt.engine.train_sampling import TrainItemSampler
+from skillopt.engine.train_sampling import TrainItemSampler, prepare_candidate_dev_cache
 
 
 def config(mode="history", **settings):
     return dict(env="searchqa", sampling_mode=mode, seed=42, sampling_wait_seconds=0, **settings)
+
+
+def test_selection_cache_reuses_only_the_bound_candidate(tmp_path):
+    cache = tmp_path / "selection_eval"
+    cache.mkdir()
+    rows = cache / "results.jsonl"
+    rows.write_text('{"id":"old_unmarked"}\n')
+    prepare_candidate_dev_cache(tmp_path, "first")
+    assert not rows.exists()
+    rows.write_text('{"id":"first_partial"}\n')
+    prepare_candidate_dev_cache(tmp_path, "first")
+    assert "first_partial" in rows.read_text()
+    prepare_candidate_dev_cache(tmp_path, "second")
+    assert not rows.exists()
+    rows.write_text('{"id":"second_partial"}\n')
+    prepare_candidate_dev_cache(tmp_path, None)  # the replayed step skips or hits the in-memory cache
+    assert not rows.exists()
+    archived = (tmp_path / "interrupted_dev").glob("*/selection_eval/results.jsonl")
+    assert {json.loads(p.read_text())["id"] for p in archived} == {"old_unmarked", "first_partial", "second_partial"}
 
 
 def batch(n=40):

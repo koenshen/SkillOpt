@@ -23,7 +23,7 @@ import time
 from collections import defaultdict
 
 from skillopt.datasets.base import BatchSpec
-from skillopt.engine.train_sampling import TrainItemSampler
+from skillopt.engine.train_sampling import TrainItemSampler, prepare_candidate_dev_cache
 from skillopt.envs.base import EnvAdapter
 from skillopt.evaluation.early_stop import evaluate_with_early_stop, update_history
 from skillopt.evaluation.gate import GateResult, evaluate_gate, select_gate_score
@@ -1557,6 +1557,8 @@ class ReflACTTrainer:
                             current_skill, all_raw_patches, step_rec, step_dir, cfg,
                         )
                     step_rec["action"] = "skip_no_patches"
+                    if train_sampler is not None:
+                        prepare_candidate_dev_cache(step_dir, None)
                     step_rec["tokens"] = finish_step_tokens()
                     step_rec["current_score"] = current_score
                     step_rec["best_score"] = best_score
@@ -1755,6 +1757,8 @@ class ReflACTTrainer:
                             current_skill, all_raw_patches, step_rec, step_dir, cfg,
                         )
                     step_rec["action"] = "skip_no_rewrite"
+                    if train_sampler is not None:
+                        prepare_candidate_dev_cache(step_dir, None)
                     step_rec["tokens"] = finish_step_tokens()
                     step_rec["current_score"] = current_score
                     step_rec["best_score"] = best_score
@@ -1784,6 +1788,8 @@ class ReflACTTrainer:
                     set_step_usage_path(usage_path, selection=True)
                 sel_es_outcome = None
                 sel_results = None  # stays None on a cache hit
+                if train_sampler is not None:
+                    prepare_candidate_dev_cache(step_dir, None if cand_hash in sel_cache else cand_hash)
                 if cand_hash in sel_cache:
                     cand_hard, cand_soft = sel_cache[cand_hash]
                     print(

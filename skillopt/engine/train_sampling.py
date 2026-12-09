@@ -42,6 +42,24 @@ def _digest(value) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+def prepare_candidate_dev_cache(step_dir: str, candidate_hash: str | None) -> None:
+    """Keep only this candidate's partial dev answers at the canonical path."""
+    cache = Path(step_dir) / "selection_eval"
+    marker = cache / "candidate.json"
+    binding = {"candidate_hash": candidate_hash}
+    if candidate_hash is not None and marker.is_file() and _read(marker) == binding:
+        return
+    if cache.is_dir() and any(cache.iterdir()):
+        # This step can regenerate a different candidate on retry. A cache from
+        # an earlier release may have no marker, so its identity is unknown.
+        attempts = cache.parent / "interrupted_dev"
+        attempts.mkdir(exist_ok=True)
+        destination = Path(tempfile.mkdtemp(prefix="attempt_", dir=attempts))
+        cache.rename(destination / "selection_eval")
+    if candidate_hash is not None:
+        _publish(marker, binding)
+
+
 class TrainItemSampler:
     def __init__(self, cfg: dict, out_root: str):
         self.root = Path(out_root).resolve()
