@@ -141,6 +141,11 @@ printf '\n请记住本批结果目录：%s\n' "$BATCH_DIR"
 | 温和＋OHEM | 温和 | 历史错题必选，历史全对题抽 25% | `skillopt-searchqa-glm53f-20261210_053057-ohem_q025` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_GLM-5.3-Flash_20261210_053057_ohem_q025` |
 | 温和＋配对随机 | 温和 | 按 OHEM 本步入选数均匀抽题 | `skillopt-searchqa-glm53f-20261210_053057-random_matched_q025` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_GLM-5.3-Flash_20261210_053057_random_matched_q025` |
 
+**独立批次 · 温和 dev 早停＋固定 50% 随机采样**（北京时间 2026-12-12 09:51:30，提交 `0241dc5`）。从第一步起，每个打乱后的 40 题批次取前 20 题。
+
+- tmux 会话和同名 socket：`skillopt-searchqa-glm53f-20261212_095130-fixed_random_r050`
+- CPU 结果目录：`/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_GLM-5.3-Flash_20261212_095130_fixed_random_r050`
+
 ## 实验配置
 
 - 数据目录为 `/mnt/sdd3/xuancheng/code/github/SkillOpt/data/searchqa_split`。400 道 train、200 道 dev、1,400 道 test，题目 ID 和顺序已与仓库的固定划分核对。
