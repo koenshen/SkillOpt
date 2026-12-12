@@ -9,6 +9,7 @@ import random
 import tempfile
 import time
 from dataclasses import replace
+from decimal import Decimal
 from pathlib import Path
 
 from skillopt.datasets.base import BatchSpec
@@ -64,12 +65,15 @@ class TrainItemSampler:
     def __init__(self, cfg: dict, out_root: str):
         self.root = Path(out_root).resolve()
         self.mode = cfg["sampling_mode"]
-        self.q = float(cfg.get("easy_keep_ratio", 0.25))
+        fixed = self.mode == "fixed_random"
+        self.ratio_key = "fixed_keep_ratio" if fixed else "easy_keep_ratio"
+        self.q = float(cfg.get(self.ratio_key, 0.5 if fixed else 0.25))
+        self._ratio_record = {"fixed_keep_ratio" if fixed else "q": self.q}
         self.wait_seconds = float(cfg.get("sampling_wait_seconds", 1800))
-        if cfg.get("env") != "searchqa" or self.mode not in ("history", "random"):
-            raise ValueError("SearchQA training sampling requires mode 'history' or 'random'")
+        if cfg.get("env") != "searchqa" or self.mode not in ("history", "random", "fixed_random"):
+            raise ValueError("SearchQA training sampling requires mode 'history', 'random' or 'fixed_random'")
         if not 0 <= self.q <= 1 or not math.isfinite(self.wait_seconds) or self.wait_seconds < 0:
-            raise ValueError("easy_keep_ratio must be in [0,1] and sampling_wait_seconds finite and nonnegative")
+            raise ValueError(f"{self.ratio_key} must be in [0,1] and sampling_wait_seconds finite and nonnegative")
         reference = cfg.get("sampling_reference")
         self.reference = Path(reference).expanduser().resolve() if reference else None
         if (self.mode == "random") != bool(self.reference) or self.reference == self.root:
@@ -80,7 +84,7 @@ class TrainItemSampler:
                 "target_model", "optimizer_model",
             )
         }
-        self.pair_config.update(q=self.q, version=1)
+        self.pair_config.update(self._ratio_record, version=1)
         config_path = self.root / "training_sampling.json"
         existing_outputs = ("config.json", "history.json", "runtime_state.json", "steps")
         if not config_path.exists() and any((self.root / p).exists() for p in existing_outputs):
@@ -140,20 +144,30 @@ class TrainItemSampler:
             raise ValueError("Scheduled training items must have distinct IDs and match batch_size")
         metadata = {
             "epoch": epoch, "step": step, "microbatch": microbatch, "batch_seed": batch.seed,
-            "scheduled_count": len(ids), "batch_sha256": _digest(items), "q": self.q,
+            "scheduled_count": len(ids), "batch_sha256": _digest(items), **self._ratio_record,
             "pair_config_sha256": _digest(self.pair_config),
         }
         relative = Path("training_counts") / f"step_{step:04d}_batch_{microbatch:02d}.json"
         path = Path(batch_dir) / "train_sampling_plan.json"
-        sampling_seed = f"searchqa-v1:{self.mode}:{batch.seed}:{epoch}:{step}:{microbatch}"
-        header = {**metadata, "mode": self.mode, "scheduled_ids": ids,
-                  "skill_hash": skill_hash, "sampling_seed": sampling_seed}
-        if path.is_file():
+        header = {**metadata, "mode": self.mode, "scheduled_ids": ids, "skill_hash": skill_hash}
+        if self.mode != "fixed_random":
+            header["sampling_seed"] = f"searchqa-v1:{self.mode}:{batch.seed}:{epoch}:{step}:{microbatch}"
+
+        if self.mode == "fixed_random":
+            # The epoch planner already shuffled these IDs. Keep their original batch positions.
+            count = math.ceil(Decimal(str(self.q)) * len(ids))
+            reasons = {
+                item_id: "fixed_random" if index < count else "skipped_fixed_random"
+                for index, item_id in enumerate(ids)
+            }
+            plan = {**header, "selected_ids": ids[:count], "reasons": reasons}
+            _publish(path, plan)
+        elif path.is_file():
             plan = _read(path)
             if any(plan.get(k) != v for k, v in header.items()):
                 raise ValueError(f"Scheduled training batch differs from the saved sampling plan: {path}")
         else:
-            rng = random.Random(sampling_seed)
+            rng = random.Random(header["sampling_seed"])
             if self.mode == "random":
                 matched_count = self._paired_count(relative, metadata)
             if epoch == 1:

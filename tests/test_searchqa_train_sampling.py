@@ -70,6 +70,20 @@ def test_forever_wrong_success_and_api_failures(tmp_path):
     assert p3["reasons"]["0"] == p3["reasons"][sampled] == "ever_wrong"
 
 
+def test_fixed_random_uses_the_scheduled_prefix_on_restart(tmp_path):
+    settings = config("fixed_random", fixed_keep_ratio=0.14)
+    sampler = TrainItemSampler(settings, tmp_path)
+    scheduled = batch(50)
+    picked, plan = select(sampler, scheduled, epoch=1)
+    assert picked.payload == scheduled.payload[:7]
+    assert plan["fixed_keep_ratio"] == 0.14
+    assert not (tmp_path / "training_counts").exists()
+    assert select(TrainItemSampler(settings, tmp_path), scheduled, epoch=1)[1] == plan
+    assert select(sampler, batch(9), epoch=2)[0].payload == batch(9).payload[:2]
+    with pytest.raises(ValueError, match="Conflicting"):
+        TrainItemSampler({**settings, "fixed_keep_ratio": 0.5}, tmp_path)
+
+
 def test_counts_match_without_revealing_identities(tmp_path):
     b = batch()
     h = TrainItemSampler(config(), tmp_path / "history")

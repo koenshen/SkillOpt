@@ -1,0 +1,9 @@
+_base_: default.yaml
+
+train:
+  sampling_mode: fixed_random
+
+evaluation:
+  selection_early_stop: true
+  selection_early_stop_batch: 4
+  train_early_stop: false

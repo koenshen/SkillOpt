@@ -87,11 +87,20 @@ def test_searchqa_sampling_preserves_schedule_and_charges_skipped_steps(tmp_path
         assert len(rows) == summary["total_steps"] == len(adapter.training_batches) == 40
         assert [row["epoch"] for row in rows] == [e for e in range(1, 5) for _ in range(10)]
         assert rows[0]["action"] == "skip_no_patches"
-        assert rows[0]["tokens"]["rollout"] == {"calls": 40, "prompt_tokens": 280, "completion_tokens": 80}
+        first_count = 20 if mode == "fixed_random" else 40
+        assert len(adapter.training_batches[0]) == first_count
+        assert rows[0]["tokens"]["rollout"] == {
+            "calls": first_count, "prompt_tokens": 7 * first_count, "completion_tokens": 2 * first_count,
+        }
+        if mode == "fixed_random":
+            sampling = summary["training_sampling"]
+            assert sampling["fixed_keep_ratio"] == 0.5
+            assert (sampling["scheduled"], sampling["selected"]) == (1600, 800)
         assert rows[0]["tokens"]["analyst"] == {"calls": 1, "prompt_tokens": 13, "completion_tokens": 5}
         return adapter.training_batches
 
     full = run("full", "all", 1)
+    assert run("fixed", "fixed_random", 0.25, fixed_keep_ratio=0.5) == [batch[:20] for batch in full]
     assert run("keep-all", "history", 1) == full
     history = run("history", "history", 0.25)
     random = run("random", "random", 0.25, sampling_reference=str(tmp_path / "history"))

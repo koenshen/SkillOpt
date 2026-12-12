@@ -82,7 +82,8 @@ train:
   batch_size: 40
   accumulation: 1
   seed: 42
-  sampling_mode: all      # SearchQA: all, history (ever-wrong union), or random (matched counts)
+  sampling_mode: all      # SearchQA: all, history, random (matched), or fixed_random
+  fixed_keep_ratio: 0.5   # fixed_random: keep this fraction of every shuffled batch, starting in epoch 1
   easy_keep_ratio: 0.25   # fraction of previously always-correct items sampled in history mode
   sampling_reference: ""  # random mode: output directory of the paired history run
   sampling_wait_seconds: 1800  # maximum wait per batch for the paired count

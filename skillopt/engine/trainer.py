@@ -2823,7 +2823,7 @@ class ReflACTTrainer:
             batches = [b for rec in history for b in rec["training_sampling"]]
             summary["training_sampling"] = {
                 "mode": sampling_mode,
-                "easy_keep_ratio": train_sampler.q,
+                train_sampler.ratio_key: train_sampler.q,
                 "scheduled": sum(b["scheduled_count"] for b in batches),
                 "selected": sum(b["selected_count"] for b in batches),
                 "ever_wrong": len(train_sampler.ever_wrong),

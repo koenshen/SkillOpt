@@ -130,6 +130,7 @@ _FLATTEN_MAP: dict[str, str] = {
     "train.accumulation": "accumulation",
     "train.seed": "seed",
     "train.sampling_mode": "sampling_mode",
+    "train.fixed_keep_ratio": "fixed_keep_ratio",
     "train.easy_keep_ratio": "easy_keep_ratio",
     "train.sampling_reference": "sampling_reference",
     "train.sampling_wait_seconds": "sampling_wait_seconds",
