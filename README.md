@@ -1,4 +1,4 @@
-# SkillOpt · SearchQA 四组训练对照
+# SkillOpt · SearchQA 五组训练对照
 
 ## 第一部分　合作者运行步骤
 
@@ -10,7 +10,6 @@
 git clone --branch main --single-branch https://github.com/koenshen/SkillOpt.git
 cd SkillOpt
 
-REPO="$(pwd -P)"
 git rev-parse HEAD
 ```
 
@@ -60,26 +59,37 @@ for split, (count, fingerprint) in expected.items():
 PY
 ```
 
-### 4. 填写你的 LLM API 信息
+### 4. 设置模型、API 和每组并发
 
-把前两行替换成你的 API 地址和完整模型 ID。执行后按提示输入 API key。
+按所用服务修改前三个环境变量，再按提示输入 API key。五组共用这套配置，`SKILLOPT_WORKERS` 分别控制每组的答题和反思并发。
 
 ```bash
 export OPENAI_COMPATIBLE_BASE_URL='https://api.siliconflow.cn/v1'
 export OPENAI_COMPATIBLE_MODEL='zai-org/GLM-5.3-Flash'
+export SKILLOPT_WORKERS=24
 read -rsp 'API key: ' OPENAI_COMPATIBLE_API_KEY; echo
 export OPENAI_COMPATIBLE_API_KEY
-
 export OPTIMIZER_OPENAI_COMPATIBLE_MAX_TOKENS=131072
 export TARGET_OPENAI_COMPATIBLE_MAX_TOKENS=131072
+unset OPTIMIZER_OPENAI_COMPATIBLE_API_KEY TARGET_OPENAI_COMPATIBLE_API_KEY
+unset OPTIMIZER_OPENAI_COMPATIBLE_BASE_URL TARGET_OPENAI_COMPATIBLE_BASE_URL
+unset OPTIMIZER_OPENAI_COMPATIBLE_MODEL TARGET_OPENAI_COMPATIBLE_MODEL
 ```
 
-### 5. 启动四组 SearchQA 实验（一次运行开启 4 个独立 tmux 会话）
+### 5. 启动五组 SearchQA 实验（一次运行开启 5 个独立 tmux 会话）
 
-四组分别为原版、仅温和、温和＋OHEM、温和＋配对随机抽题。每组答题和反思并发均为 24，各跑 40 个训练步，结束后自动评测固定的 1,400 道 test。四组都会使用第 4 步填写的 API。
+整段复制执行。五组各跑 40 步，训练结束后自动评测固定的 1,400 道 test。
+
+| 结果子目录 | 实验组 | 每步训练取题 |
+|---|---|---|
+| `full/` | 原版，完整 dev | 全部 40 题 |
+| `mild/` | 仅温和 dev 早停 | 全部 40 题 |
+| `history/` | 温和＋OHEM | 首轮全量，之后保留曾错题和无有效记录的题，历史全对题抽 25%（向上取整） |
+| `random/` | 温和＋配对随机 | 从本步 40 题中随机抽取与同批 OHEM 相同的题数 |
+| `fixed_random/` | 温和＋固定 50% 随机 | 从第一轮起，每轮洗牌后每批取前 20 题 |
 
 ```bash
-REPO="$PWD"
+REPO="$(pwd -P)"
 MODEL_DIR="${OPENAI_COMPATIBLE_MODEL//\//-}"
 STAMP="$(date +%Y%m%d_%H%M%S)"
 
@@ -104,7 +114,8 @@ launch_arm() {
     model.optimizer_backend=openai_compatible model.target_backend=openai_compatible \
     "model.optimizer=$OPENAI_COMPATIBLE_MODEL" "model.target=$OPENAI_COMPATIBLE_MODEL" \
     "env.split_dir=$REPO/data/searchqa_split" "env.out_root=$out" \
-    env.workers=24 gradient.analyst_workers=24 env.max_completion_tokens=131072 \
+    "env.workers=$SKILLOPT_WORKERS" "gradient.analyst_workers=$SKILLOPT_WORKERS" \
+    "env.max_completion_tokens=$TARGET_OPENAI_COMPATIBLE_MAX_TOKENS" \
     train.num_epochs=4 train.train_size=400 train.batch_size=40 train.accumulation=1 train.seed=42 \
     "train.sampling_mode=$mode" train.easy_keep_ratio=0.25 \
     "evaluation.selection_early_stop=$mild" evaluation.selection_early_stop_batch=4 \
@@ -114,119 +125,51 @@ launch_arm() {
   printf '%s\t%s\t%s\n' "$arm" "$session" "$out" | tee -a "$BATCH_DIR/sessions.tsv"
 }
 
-launch_arm full    all     false
-launch_arm mild    all     true
-launch_arm history history true
-launch_arm random  random  true "train.sampling_reference=$BATCH_DIR/history"
+launch_arm full         all          false
+launch_arm mild         all          true
+launch_arm history      history      true
+launch_arm random       random       true "train.sampling_reference=$BATCH_DIR/history"
+launch_arm fixed_random fixed_random true train.fixed_keep_ratio=0.5
 
 printf '\n请记住本批结果目录：%s\n' "$BATCH_DIR"
 ```
 
-等 `full/`、`mild/`、`history/`、`random/` 四组都生成了 `summary.json` 和 `test_eval/results.jsonl` 后，把**包含这四个子目录的整个 `BATCH_DIR`** 压缩成一个包，通过微信发给我。
+启动后记下打印的 `BATCH_DIR`。其中的 `sessions.tsv` 记录各组的 tmux 名和路径，子目录里的 `run.log` 和 `history.json` 记录进度。等五组都生成 `summary.json` 和 `test_eval/results.jsonl` 后，把整个 `BATCH_DIR` 压缩成一个包，通过微信发给我。
 
 ---
 
-## 第二部分　GLM 四组实验运行记录
+## 第二部分　GLM 和 DeepSeek 实验运行记录
 
-本批使用硅基流动的 `zai-org/GLM-5.3-Flash` 同时承担答题和优化。北京时间 **2026-12-10 05:30:57** 在 CPU 启动四组正式实验，批次号为 `20261210_053057`。四组均已通过启动核查，训练进程存活且初始 dev 已收到有效答卷。启动代码为 [`5221e71`](https://github.com/koenshen/SkillOpt/tree/5221e71f6c2ce655d017d3e9c15385714d233570)。
+两种模型均使用 CPU 上的 `/mnt/sdd3/xuancheng/code/github/SkillOpt/data/searchqa_split`（训练 400 题、dev 200 题、test 1,400 题）。以下时间均为北京时间。
 
-## 本批运行位置
+- 训练参数为 `seed=42`、`batch_size=40`、`accumulation=1`，每轮 10 步，4 轮共 40 步。各组关闭整段训练早停，温和 dev 早停每 4 题检查一次。
+- OHEM 使用 `easy_keep_ratio=0.25`，配对随机组引用同批 OHEM，独立固定随机组使用 `fixed_keep_ratio=0.5`。
+- 答题和优化使用相同的模型和网关，两个角色的 API 输出上限及答题预算均为 `131072`，优化器各阶段沿用原生预算，thinking 沿用网关默认设置。
 
-服务器通过 `ssh cpu` 访问。每组使用一个独立的 tmux 会话和同名 socket。表中路径是 CPU 上已核实存在的绝对路径。
+### GLM
 
-| 组别 | dev 验证 | 每步训练取题 | tmux 会话 / socket | CPU 结果目录 |
-|---|---|---|---|---|
-| 原版 | 完整 | 全量 | `skillopt-searchqa-glm53f-20261210_053057-full` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_GLM-5.3-Flash_20261210_053057_full` |
-| 仅温和 | 温和 | 全量 | `skillopt-searchqa-glm53f-20261210_053057-mild` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_GLM-5.3-Flash_20261210_053057_mild` |
-| 温和＋OHEM | 温和 | 历史错题必选，历史全对题抽 25% | `skillopt-searchqa-glm53f-20261210_053057-ohem_q025` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_GLM-5.3-Flash_20261210_053057_ohem_q025` |
-| 温和＋配对随机 | 温和 | 按 OHEM 本步入选数均匀抽题 | `skillopt-searchqa-glm53f-20261210_053057-random_matched_q025` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_GLM-5.3-Flash_20261210_053057_random_matched_q025` |
+- 模型 `zai-org/GLM-5.3-Flash`，API `https://api.siliconflow.cn/v1`，每组答题及反思并发 `24`。
+- 前四组于 2026-12-10 05:30:57 启动，批次 `20261210_053057`，提交 [`5221e71`](https://github.com/koenshen/SkillOpt/tree/5221e71f6c2ce655d017d3e9c15385714d233570)。
+- 固定 50% 组于 2026-12-12 09:51:30 独立启动，批次 `20261212_095130`，提交 [`0241dc5`](https://github.com/koenshen/SkillOpt/tree/0241dc50f82c44097381eaaadbf1ad6d66f14472)。
 
-**独立批次 · 温和 dev 早停＋固定 50% 随机采样**（北京时间 2026-12-12 09:51:30，提交 `0241dc5`）。从第一步起，每个打乱后的 40 题批次取前 20 题。
+| 组别 | tmux 会话 / 同名 socket | CPU 结果绝对路径 |
+|---|---|---|
+| 原版 | `skillopt-searchqa-glm53f-20261210_053057-full` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_GLM-5.3-Flash_20261210_053057_full` |
+| 仅温和 | `skillopt-searchqa-glm53f-20261210_053057-mild` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_GLM-5.3-Flash_20261210_053057_mild` |
+| 温和＋OHEM | `skillopt-searchqa-glm53f-20261210_053057-ohem_q025` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_GLM-5.3-Flash_20261210_053057_ohem_q025` |
+| 温和＋配对随机 | `skillopt-searchqa-glm53f-20261210_053057-random_matched_q025` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_GLM-5.3-Flash_20261210_053057_random_matched_q025` |
+| 温和＋固定 50% 随机 | `skillopt-searchqa-glm53f-20261212_095130-fixed_random_r050` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_GLM-5.3-Flash_20261212_095130_fixed_random_r050` |
 
-- tmux 会话和同名 socket：`skillopt-searchqa-glm53f-20261212_095130-fixed_random_r050`
-- CPU 结果目录：`/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_GLM-5.3-Flash_20261212_095130_fixed_random_r050`
+### DeepSeek
 
-## 实验配置
+- 模型 `deepseek-v4.1-flash-1017`，API `https://token.sensetime.com/api/v1`，每组答题及反思并发 `1`。
+- 前四组于 2026-12-12 08:44:14 启动，批次 `20261212_084414`，提交 [`46bc5a1`](https://github.com/koenshen/SkillOpt/tree/46bc5a1dfefdcec3835ad127ff4c2cb49cc08e0e)。
+- 固定 50% 组于 2026-12-13 16:43:17 独立启动，批次 `20261213_164317`，提交 [`5184bf5`](https://github.com/koenshen/SkillOpt/tree/5184bf5f71e42e220a352316e6cc5a50465ac774)。
 
-- 数据目录为 `/mnt/sdd3/xuancheng/code/github/SkillOpt/data/searchqa_split`。400 道 train、200 道 dev、1,400 道 test，题目 ID 和顺序已与仓库的固定划分核对。
-- 每轮 10 步 × 4 个 epoch，共 40 步。每步原定 40 题，seed 为 42。四组均关闭整段训练早停，训练完成后自动执行固定 test。每组答题和反思的 worker 上限均为 24。
-- 温和 dev 验证按历史难度排序，每批 4 题。OHEM 首轮全答，之后保留所有曾有效答错的题及尚无有效记录的题，对本批历次有效作答全对的 `C` 道题均匀抽取 `ceil(0.25 × C)` 道。一次答错即持续必选。配对随机组从同一步原定批次中独立抽取相同数量，配对来源是表中的本批 OHEM 目录。
-- 两个角色的 API 输出上限为 131,072，答题调用预算也设为 131,072。各优化器调用沿用原生预算，例如标准 patch 反思请求 16,384。模型沿用网关默认 thinking。
-
-## 复现启动命令
-
-在 Mac 执行 `ssh cpu`，进入 CPU 的 Bash。若当前 shell 尚未导出硅基流动密钥，可先执行以下命令，在无回显的提示中输入。
-
-```bash
-read -rsp 'SiliconFlow API key: ' OPENAI_COMPATIBLE_API_KEY
-printf '\n'
-export OPENAI_COMPATIBLE_API_KEY
-```
-
-下面是本批使用的启动命令。每次执行按北京时间生成新的批次号，并在四个新目录中各自保存 stdout/stderr 到 `run.log`。
-
-```bash
-set -euo pipefail
-umask 077
-: "${OPENAI_COMPATIBLE_API_KEY:?export the SiliconFlow API key}"
-export OPENAI_COMPATIBLE_API_KEY
-export OPENAI_COMPATIBLE_BASE_URL='https://api.siliconflow.cn/v1'
-export OPENAI_COMPATIBLE_MODEL='zai-org/GLM-5.3-Flash'
-export OPTIMIZER_OPENAI_COMPATIBLE_MAX_TOKENS=131072 TARGET_OPENAI_COMPATIBLE_MAX_TOKENS=131072
-export SKILLOPT_WORKERS=24 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
-unset OPTIMIZER_OPENAI_COMPATIBLE_API_KEY TARGET_OPENAI_COMPATIBLE_API_KEY
-unset OPTIMIZER_OPENAI_COMPATIBLE_MODEL TARGET_OPENAI_COMPATIBLE_MODEL
-unset OPTIMIZER_OPENAI_COMPATIBLE_BASE_URL TARGET_OPENAI_COMPATIBLE_BASE_URL
-repo=/mnt/sdd3/xuancheng/code/github/SkillOpt
-runs=/mnt/sdd3/xuancheng/searchqa-original-runs
-cd "$repo"
-stamp=$(TZ=Asia/Shanghai date +%Y%m%d_%H%M%S)
-prefix="$runs/skillopt_searchqa_GLM-5.3-Flash_${stamp}"
-arms=(full mild ohem_q025 random_matched_q025)
-printf 'BATCH=%s CODE=%s\n' "$stamp" "$(git rev-parse HEAD)"
-for arm in "${arms[@]}"; do
-  name="skillopt-searchqa-glm53f-${stamp}-${arm}"
-  [[ ! -e "${prefix}_${arm}" ]] || { echo "Existing output: ${prefix}_${arm}"; exit 1; }
-  if tmux -L "$name" has-session -t "$name" 2>/dev/null; then
-    echo "Existing session: $name"; exit 1
-  fi
-done
-for arm in "${arms[@]}"; do
-  out="${prefix}_${arm}"
-  name="skillopt-searchqa-glm53f-${stamp}-${arm}"
-  mode=all; mild=true; paired=()
-  case "$arm" in
-    full) mild=false ;;
-    mild) ;;
-    ohem_q025) mode=history ;;
-    random_matched_q025) mode=random; paired=("train.sampling_reference=${prefix}_ohem_q025") ;;
-  esac
-  args=("$repo/.venv/bin/python" -Bu scripts/train.py --config configs/searchqa/default.yaml --cfg-options
-    model.backend=openai_compatible model.optimizer_backend=openai_compatible model.target_backend=openai_compatible
-    "model.optimizer=$OPENAI_COMPATIBLE_MODEL" "model.target=$OPENAI_COMPATIBLE_MODEL"
-    "env.split_dir=$repo/data/searchqa_split" "env.out_root=$out" env.limit=0
-    "env.workers=$SKILLOPT_WORKERS" "gradient.analyst_workers=$SKILLOPT_WORKERS"
-    "env.max_completion_tokens=$TARGET_OPENAI_COMPATIBLE_MAX_TOKENS"
-    train.num_epochs=4 train.train_size=400 train.batch_size=40 train.accumulation=1 train.seed=42
-    "train.sampling_mode=$mode" train.easy_keep_ratio=0.25 "${paired[@]}"
-    evaluation.use_gate=true evaluation.eval_test=true evaluation.sel_env_num=0 evaluation.test_env_num=0
-    "evaluation.selection_early_stop=$mild" evaluation.selection_early_stop_batch=4 evaluation.train_early_stop=false)
-  mkdir -m 700 -- "$out"
-  printf -v cmd '%q ' "${args[@]}"
-  printf -v log '%q' "$out/run.log"
-  tmux -L "$name" -f /dev/null new-session -d -s "$name" -n train -c "$repo" \
-    bash -c "set -o pipefail; tmux set-option -w remain-on-exit on && $cmd 2>&1 | tee $log"
-  printf '%s\t%s\t%s\n' "$arm" "$name" "$out"
-done
-```
-
-## 查看进度和结果
-
-在 CPU 上，以原版组为例：
-
-```bash
-name=skillopt-searchqa-glm53f-20261210_053057-full
-tmux -L "$name" attach-session -t "$name"
-```
-
-各组的 `config.json` 保存生效配置，`history.json` 保存已完成训练步和逐步 token，`summary.json` 在收尾后生成。主指标取 dev 选出的 best skill 在 1,400 道 test 上的 EM/F1，逐题结果位于 `test_eval/results.jsonl`。训练＋dev 的成本沿用逐步 `tokens` 口径，包含步内 dev，独立初始评测、收尾评测和 test 另计。
+| 组别 | tmux 会话 / 同名 socket | CPU 结果绝对路径 |
+|---|---|---|
+| 原版 | `skillopt-searchqa-ds41f1017-w1-20261212_084414-full` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_deepseek-v4.1-flash-1017_w1_20261212_084414_full` |
+| 仅温和 | `skillopt-searchqa-ds41f1017-w1-20261212_084414-mild` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_deepseek-v4.1-flash-1017_w1_20261212_084414_mild` |
+| 温和＋OHEM | `skillopt-searchqa-ds41f1017-w1-20261212_084414-ohem_q025` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_deepseek-v4.1-flash-1017_w1_20261212_084414_ohem_q025` |
+| 温和＋配对随机 | `skillopt-searchqa-ds41f1017-w1-20261212_084414-random_matched_q025` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_deepseek-v4.1-flash-1017_w1_20261212_084414_random_matched_q025` |
+| 温和＋固定 50% 随机 | `skillopt-searchqa-ds41f1017-w1-20261213_164317-fixed_random_r050` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_deepseek-v4.1-flash-1017_w1_20261213_164317_fixed_random_r050` |
