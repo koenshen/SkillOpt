@@ -138,9 +138,9 @@ printf '\n请记住本批结果目录：%s\n' "$BATCH_DIR"
 
 ---
 
-## 第二部分　GLM 和 DeepSeek 实验运行记录
+## 第二部分　GLM、DeepSeek 和 Qwen 实验运行记录
 
-两种模型均使用 CPU 上的 `/mnt/sdd3/xuancheng/code/github/SkillOpt/data/searchqa_split`（训练 400 题、dev 200 题、test 1,400 题）。以下时间均为北京时间。
+三种模型均使用 CPU 上的 `/mnt/sdd3/xuancheng/code/github/SkillOpt/data/searchqa_split`（训练 400 题、dev 200 题、test 1,400 题）。以下时间均为北京时间。
 
 - 训练参数为 `seed=42`、`batch_size=40`、`accumulation=1`，每轮 10 步，4 轮共 40 步。各组关闭整段训练早停，温和 dev 早停每 4 题检查一次。
 - OHEM 使用 `easy_keep_ratio=0.25`，配对随机组引用同批 OHEM，独立固定随机组使用 `fixed_keep_ratio=0.5`。
@@ -173,3 +173,16 @@ printf '\n请记住本批结果目录：%s\n' "$BATCH_DIR"
 | 温和＋OHEM | `skillopt-searchqa-ds41f1017-w1-20261212_084414-ohem_q025` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_deepseek-v4.1-flash-1017_w1_20261212_084414_ohem_q025` |
 | 温和＋配对随机 | `skillopt-searchqa-ds41f1017-w1-20261212_084414-random_matched_q025` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_deepseek-v4.1-flash-1017_w1_20261212_084414_random_matched_q025` |
 | 温和＋固定 50% 随机 | `skillopt-searchqa-ds41f1017-w1-20261213_164317-fixed_random_r050` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_deepseek-v4.1-flash-1017_w1_20261213_164317_fixed_random_r050` |
+
+### Qwen
+
+- 模型 `Qwen3.8-27B`，API `http://106.75.235.194:6077/v1`，每组答题及反思并发 `1`。
+- 五组于 2026-12-13 22:31:11 启动，批次 `20261213_223111`，提交 [`14cb62f`](https://github.com/koenshen/SkillOpt/tree/14cb62fb2fc191cc3275f3bbd4ef94f4cee313fd)。
+
+| 组别 | tmux 会话 / 同名 socket | CPU 结果绝对路径 |
+|---|---|---|
+| 原版 | `skillopt-searchqa-qwen38-27b-w1-20261213_223111-full` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_Qwen3.8-27B_w1_20261213_223111_full` |
+| 仅温和 | `skillopt-searchqa-qwen38-27b-w1-20261213_223111-mild` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_Qwen3.8-27B_w1_20261213_223111_mild` |
+| 温和＋OHEM | `skillopt-searchqa-qwen38-27b-w1-20261213_223111-ohem_q025` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_Qwen3.8-27B_w1_20261213_223111_ohem_q025` |
+| 温和＋配对随机 | `skillopt-searchqa-qwen38-27b-w1-20261213_223111-random_matched_q025` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_Qwen3.8-27B_w1_20261213_223111_random_matched_q025` |
+| 温和＋固定 50% 随机 | `skillopt-searchqa-qwen38-27b-w1-20261213_223111-fixed_random_r050` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_Qwen3.8-27B_w1_20261213_223111_fixed_random_r050` |
