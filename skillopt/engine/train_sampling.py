@@ -1,4 +1,4 @@
-"""Pre-rollout sampling for the fixed SearchQA training schedule."""
+"""Pre-rollout sampling for QA and BIRD training batches."""
 from __future__ import annotations
 
 import hashlib
@@ -70,8 +70,14 @@ class TrainItemSampler:
         self.q = float(cfg.get(self.ratio_key, 0.5 if fixed else 0.25))
         self._ratio_record = {"fixed_keep_ratio" if fixed else "q": self.q}
         self.wait_seconds = float(cfg.get("sampling_wait_seconds", 1800))
-        if cfg.get("env") != "searchqa" or self.mode not in ("history", "random", "fixed_random"):
-            raise ValueError("SearchQA training sampling requires mode 'history', 'random' or 'fixed_random'")
+        env = cfg.get("env")
+        if not (
+            (env == "searchqa" and self.mode in ("history", "random", "fixed_random"))
+            or (env == "bird" and fixed)
+        ):
+            raise ValueError(f"Unsupported training sampling mode {self.mode!r} for environment {env!r}")
+        # BIRD reports SQL execution accuracy (EX) in hard, without an EM field.
+        self._score_key = "hard" if env == "bird" else "em"
         if not 0 <= self.q <= 1 or not math.isfinite(self.wait_seconds) or self.wait_seconds < 0:
             raise ValueError(f"{self.ratio_key} must be in [0,1] and sampling_wait_seconds finite and nonnegative")
         reference = cfg.get("sampling_reference")
@@ -138,7 +144,7 @@ class TrainItemSampler:
                batch_dir: str, skill_hash: str) -> tuple[BatchSpec, dict]:
         items = batch.payload
         if batch.phase != "train" or not isinstance(items, list):
-            raise ValueError("Expected a SearchQA training batch with a list of items")
+            raise ValueError("Expected a training batch with a list of items")
         ids = [str(item["id"]) for item in items]
         if len(ids) != len(set(ids)) or len(ids) != batch.batch_size:
             raise ValueError("Scheduled training items must have distinct IDs and match batch_size")
@@ -197,7 +203,7 @@ class TrainItemSampler:
             raise ValueError(f"Invalid saved selection: {path}")
         if self.mode == "history":
             _publish(self.root / relative, {**metadata, "selected_count": len(selected)})
-        # Existing SearchQA rollout caches are keyed by ID, not by the sampling plan.
+        # Existing rollout caches are keyed by ID, not by the sampling plan.
         cache = Path(batch_dir) / "rollout" / "results.jsonl"
         if cache.is_file():
             for line in cache.read_text(encoding="utf-8").splitlines():
@@ -215,12 +221,13 @@ class TrainItemSampler:
         correct, wrong, invalid = [], [], []
         for item_id in plan["selected_ids"]:
             row = by_id[item_id]
+            score = row.get(self._score_key)
             if (not row.get("agent_ok") or not str(row.get("response") or "").strip()
                     or row.get("phase") in ("error", "timeout")
                     or str(row.get("fail_reason") or "").startswith(("error:", "unexpected:"))
-                    or row.get("em") not in (0, 1)):
+                    or score not in (0, 1)):
                 invalid.append(item_id)
-            elif row["em"] == 1:
+            elif score == 1:
                 correct.append(item_id)
             else:
                 wrong.append(item_id)
