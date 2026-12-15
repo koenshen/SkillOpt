@@ -128,7 +128,8 @@ launch_arm() {
 launch_arm full         all          false
 launch_arm mild         all          true
 launch_arm history      history      true
-launch_arm random       random       true "train.sampling_reference=$BATCH_DIR/history"
+# 配对随机组每批最多等 OHEM 提供题数 6 小时（默认 30 分钟），与商汤 API 额度重试独立计时。
+launch_arm random       random       true "train.sampling_reference=$BATCH_DIR/history" train.sampling_wait_seconds=21600
 launch_arm fixed_random fixed_random true train.fixed_keep_ratio=0.5
 
 printf '\n请记住本批结果目录：%s\n' "$BATCH_DIR"
