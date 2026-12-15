@@ -29,9 +29,13 @@ import os
 import random
 import threading
 import time
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from openai import OpenAI
 
@@ -210,6 +214,100 @@ def count_tokens(text: str, model: str | None = None) -> int:
         return max(1, (len(text) + 3) // 4)
 
 
+_QUOTA_INTERVAL = 180
+_QUOTA_MAX_WAIT = 6 * 60 * 60
+_QUOTA_ROUNDS = _QUOTA_MAX_WAIT // _QUOTA_INTERVAL
+_QUOTA_MESSAGE = "已达到使用限制或余额不足"
+# Each training process owns its workers. Only terminal failure wakes siblings.
+_quota_exhausted = threading.Event()
+_current_timer: ContextVar[RolloutTimer | None] = ContextVar("rollout_timer", default=None)
+
+
+class SenseTimeQuotaExhausted(SystemExit):
+    """Propagate through Future.result() without scoring a failed call or using fallback edits."""
+
+
+class RolloutTimer:
+    """Bind one worker's clock to its watchdog, excluding only confirmed quota blocks."""
+
+    def __init__(self, timeout: float):
+        self._lock = threading.Lock()
+        self._deadline = time.monotonic() + timeout
+        self._expired = False
+
+    def __enter__(self):
+        self._token = _current_timer.set(self)
+        return self
+
+    def __exit__(self, *exc):
+        _current_timer.reset(self._token)
+
+    def expired(self, now: float) -> bool:
+        with self._lock:
+            self._expired = now >= self._deadline
+            return self._expired
+
+    @contextmanager
+    def pause(self, request_start: float):
+        with self._lock:
+            if self._expired:
+                # The watchdog already discarded this future. Do not start a late retry.
+                raise TimeoutError("Rollout already timed out")
+            remaining = self._deadline - request_start
+            self._deadline = float("inf")
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._deadline = time.monotonic() + remaining
+
+
+def _is_sensetime_quota_error(err: Exception, config: OpenAICompatibleConfig) -> bool:
+    body = getattr(err, "body", None)
+    if not isinstance(body, dict) or getattr(err, "status_code", None) == 429:
+        return False
+    detail = body.get("error", body)
+    if not isinstance(detail, dict) or _QUOTA_MESSAGE not in str(detail.get("message", "")):
+        return False
+    if urlsplit(config.base_url).hostname != "token.sensetime.com":
+        return False
+
+    code = detail.get("ref_code", body.get("ref_code"))
+    if code is None:
+        # OpenAI's SDK unwraps "error" and can leave ref_code on the outer response.
+        try:
+            code = err.response.json().get("ref_code")
+        except (AttributeError, ValueError):
+            return False
+    return str(code) == "400001"
+
+
+def _wait_for_quota(stage: str, first_hit: float, rounds: int) -> None:
+    remaining = _QUOTA_MAX_WAIT - (time.monotonic() - first_hit)
+    now = datetime.now().astimezone()
+    if remaining <= 0 or rounds >= _QUOTA_ROUNDS:
+        _quota_exhausted.set()
+        print(
+            f"[{now:%F %T}] [SENSETIME QUOTA EXHAUSTED] Stage: {stage} "
+            f"Error: 400001 {_QUOTA_MESSAGE}. Terminating current experiment.",
+            flush=True,
+        )
+        raise SenseTimeQuotaExhausted(1) from None
+
+    delay = min(_QUOTA_INTERVAL, remaining)
+    print(
+        f"[{now:%F %T}] [SENSETIME QUOTA LIMIT]\n"
+        f"Error: 400001 {_QUOTA_MESSAGE}\nStage: {stage}\n"
+        f"Retry round: {rounds + 1}/{_QUOTA_ROUNDS}\n"
+        f"Waiting start: {now:%F %T}\n"
+        f"Next retry: {now + timedelta(seconds=delay):%F %T}\n"
+        f"Deadline: {now + timedelta(seconds=remaining):%F %T}",
+        flush=True,
+    )
+    if _quota_exhausted.wait(delay):
+        raise SenseTimeQuotaExhausted(1) from None
+
+
 _RATE_LIMIT_MARKERS = (
     "rate limit", "ratelimit", "too many requests", "toomanyrequests",
     "requests per minute", "tokens per minute",
@@ -280,7 +378,13 @@ def _chat_messages_impl(
     rate_limit_hits = 0
     rate_limit_waited = 0.0
     rate_limit_budget = _rate_limit_max_wait()
+    quota_start = None
+    quota_rounds = 0
+    quota_waited = 0.0
     while attempt < retries:
+        if _quota_exhausted.is_set() and urlsplit(config.base_url).hostname == "token.sensetime.com":
+            raise SenseTimeQuotaExhausted(1)
+        request_start = time.monotonic()
         try:
             resp = client.chat.completions.create(**kwargs)
             choices = getattr(resp, "choices", None) or []
@@ -298,6 +402,16 @@ def _chat_messages_impl(
             )
             result = compat_message_from_chat_message(message) if return_message else text
         except Exception as e:  # noqa: BLE001
+            if _is_sensetime_quota_error(e, config):
+                wait_start = time.monotonic()
+                if quota_start is None:
+                    quota_start = wait_start
+                timer = _current_timer.get()
+                with timer.pause(request_start) if timer is not None else nullcontext():
+                    _wait_for_quota(stage, quota_start, quota_rounds)
+                quota_waited += time.monotonic() - wait_start
+                quota_rounds += 1
+                continue
             last_err = e
             if _is_rate_limited(e) and rate_limit_waited < rate_limit_budget:
                 wait = min(_rate_limit_sleep(rate_limit_hits), rate_limit_budget - rate_limit_waited)
@@ -311,6 +425,13 @@ def _chat_messages_impl(
             # A local storage failure must not repeat a successful paid call.
             if usage_destination is not None:
                 _append_step_usage(usage_destination, stage, usage_info)
+            if quota_start is not None:
+                elapsed = timedelta(seconds=round(quota_waited))
+                print(
+                    f"[{datetime.now():%F %T}] [SENSETIME QUOTA RECOVERED] Stage: {stage} "
+                    f"Retry rounds: {quota_rounds}/{_QUOTA_ROUNDS} Total wait: {elapsed}",
+                    flush=True,
+                )
             return result, usage_info
     raise RuntimeError(
         f"OpenAI-compatible chat call failed after {retries} retries: {last_err}"
