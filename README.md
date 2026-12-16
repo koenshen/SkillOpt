@@ -141,9 +141,10 @@ printf '\n请记住本批结果目录：%s\n' "$BATCH_DIR"
 
 ## 第二部分　GLM、DeepSeek 和 Qwen 实验运行记录
 
-三种模型均使用 CPU 上的 `/mnt/sdd3/xuancheng/code/github/SkillOpt/data/searchqa_split`（训练 400 题、dev 200 题、test 1,400 题）。以下时间均为北京时间。
+以下时间均为北京时间。未单独标注的实验使用 SearchQA 和 `seed=42`。
 
-- 训练参数为 `seed=42`、`batch_size=40`、`accumulation=1`，每轮 10 步，4 轮共 40 步。各组关闭整段训练早停，温和 dev 早停每 4 题检查一次。
+- SearchQA 使用 `/mnt/sdd3/xuancheng/code/github/SkillOpt/data/searchqa_split`（训练 400 题、dev 200 题、test 1,400 题），每轮 10 步，4 轮共 40 步。
+- 各组均使用 `batch_size=40`、`accumulation=1`，关闭整段训练早停，温和 dev 早停每 4 题检查一次。
 - OHEM 使用 `easy_keep_ratio=0.25`，配对随机组引用同批 OHEM，固定随机组的 `fixed_keep_ratio` 按表中采样率设置（25%、50% 或 75%）。
 - 答题和优化使用相同的模型和网关，两个角色的 API 输出上限及答题预算均为 `131072`，优化器各阶段沿用原生预算，thinking 沿用网关默认设置。
 
@@ -166,7 +167,12 @@ printf '\n请记住本批结果目录：%s\n' "$BATCH_DIR"
 
 ### DeepSeek
 
-- 模型 `deepseek-v4.1-flash-1017`，API `https://token.sensetime.com/api/v1`，固定 75% 组答题及反思并发为 `2`，其余各组为 `1`。
+- 模型 `deepseek-v4.1-flash-1017`，API `https://token.sensetime.com/api/v1`。
+- SearchQA 的 `seed=43`、`seed=44` 和 TriviaQA 的 `seed=42` 配对随机组均设置 `train.sampling_wait_seconds=21600`。
+
+#### SearchQA · `seed=42`
+
+- 固定 75% 组答题及反思并发为 `2`，其余各组为 `1`。
 - 前四组于 2026-12-12 08:44:14 启动，批次 `20261212_084414`，提交 [`46bc5a1`](https://github.com/koenshen/SkillOpt/tree/46bc5a1dfefdcec3835ad127ff4c2cb49cc08e0e)。
 - 固定 50% 组于 2026-12-13 16:43:17 独立启动，批次 `20261213_164317`，提交 [`5184bf5`](https://github.com/koenshen/SkillOpt/tree/5184bf5f71e42e220a352316e6cc5a50465ac774)。
 - 固定 25% 和 75% 两组于 2026-12-14 10:28:27 启动，批次 `20261214_102827`，提交 [`bc01316`](https://github.com/koenshen/SkillOpt/tree/bc01316a6f9f8e6496fa5a9d1b9954f589a0e47e)。
@@ -180,6 +186,58 @@ printf '\n请记住本批结果目录：%s\n' "$BATCH_DIR"
 | 温和＋固定 25% 随机（并发 1） | `skillopt-searchqa-ds41f1017-w1-20261214_102827-fixed_random_r025` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_deepseek-v4.1-flash-1017_w1_20261214_102827_fixed_random_r025` |
 | 温和＋固定 50% 随机 | `skillopt-searchqa-ds41f1017-w1-20261213_164317-fixed_random_r050` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_deepseek-v4.1-flash-1017_w1_20261213_164317_fixed_random_r050` |
 | 温和＋固定 75% 随机（并发 2） | `skillopt-searchqa-ds41f1017-w2-20261214_102827-fixed_random_r075` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_deepseek-v4.1-flash-1017_w2_20261214_102827_fixed_random_r075` |
+
+#### SearchQA · `seed=43`
+
+- 七组于 2026-12-15 11:38:29 启动，每组答题及反思并发 `4`，批次 `20261215_113829`，提交 [`7b436d2`](https://github.com/koenshen/SkillOpt/tree/7b436d2c24d954473f2a1a3eb5832a877edffa4f)。
+
+| 组别 | tmux 会话 / 同名 socket | CPU 结果绝对路径 |
+|---|---|---|
+| 原版 | `skillopt-searchqa-ds41f1017-w4-seed43-20261215_113829-full` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_deepseek-v4.1-flash-1017_w4_seed43_20261215_113829_full` |
+| 仅温和 | `skillopt-searchqa-ds41f1017-w4-seed43-20261215_113829-mild` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_deepseek-v4.1-flash-1017_w4_seed43_20261215_113829_mild` |
+| 温和＋OHEM | `skillopt-searchqa-ds41f1017-w4-seed43-20261215_113829-ohem_q025` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_deepseek-v4.1-flash-1017_w4_seed43_20261215_113829_ohem_q025` |
+| 温和＋配对随机 | `skillopt-searchqa-ds41f1017-w4-seed43-20261215_113829-random_matched_q025` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_deepseek-v4.1-flash-1017_w4_seed43_20261215_113829_random_matched_q025` |
+| 温和＋固定 25% 随机 | `skillopt-searchqa-ds41f1017-w4-seed43-20261215_113829-fixed_random_r025` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_deepseek-v4.1-flash-1017_w4_seed43_20261215_113829_fixed_random_r025` |
+| 温和＋固定 50% 随机 | `skillopt-searchqa-ds41f1017-w4-seed43-20261215_113829-fixed_random_r050` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_deepseek-v4.1-flash-1017_w4_seed43_20261215_113829_fixed_random_r050` |
+| 温和＋固定 75% 随机 | `skillopt-searchqa-ds41f1017-w4-seed43-20261215_113829-fixed_random_r075` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_deepseek-v4.1-flash-1017_w4_seed43_20261215_113829_fixed_random_r075` |
+
+#### SearchQA · `seed=44`
+
+- 七组于 2026-12-15 21:02:23 启动，每组答题及反思并发 `4`，批次 `20261215_210223`，提交 [`7b436d2`](https://github.com/koenshen/SkillOpt/tree/7b436d2c24d954473f2a1a3eb5832a877edffa4f)。
+
+| 组别 | tmux 会话 / 同名 socket | CPU 结果绝对路径 |
+|---|---|---|
+| 原版 | `skillopt-searchqa-ds41f1017-w4-seed44-20261215_210223-full` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_deepseek-v4.1-flash-1017_w4_seed44_20261215_210223_full` |
+| 仅温和 | `skillopt-searchqa-ds41f1017-w4-seed44-20261215_210223-mild` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_deepseek-v4.1-flash-1017_w4_seed44_20261215_210223_mild` |
+| 温和＋OHEM | `skillopt-searchqa-ds41f1017-w4-seed44-20261215_210223-ohem_q025` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_deepseek-v4.1-flash-1017_w4_seed44_20261215_210223_ohem_q025` |
+| 温和＋配对随机 | `skillopt-searchqa-ds41f1017-w4-seed44-20261215_210223-random_matched_q025` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_deepseek-v4.1-flash-1017_w4_seed44_20261215_210223_random_matched_q025` |
+| 温和＋固定 25% 随机 | `skillopt-searchqa-ds41f1017-w4-seed44-20261215_210223-fixed_random_r025` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_deepseek-v4.1-flash-1017_w4_seed44_20261215_210223_fixed_random_r025` |
+| 温和＋固定 50% 随机 | `skillopt-searchqa-ds41f1017-w4-seed44-20261215_210223-fixed_random_r050` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_deepseek-v4.1-flash-1017_w4_seed44_20261215_210223_fixed_random_r050` |
+| 温和＋固定 75% 随机 | `skillopt-searchqa-ds41f1017-w4-seed44-20261215_210223-fixed_random_r075` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_deepseek-v4.1-flash-1017_w4_seed44_20261215_210223_fixed_random_r075` |
+
+#### TriviaQA · `seed=42`
+
+- 六组于 2026-12-16 10:52:33 启动，每组答题及反思并发 `4`，批次 `20261216_105233`，提交 [`7b436d2`](https://github.com/koenshen/SkillOpt/tree/7b436d2c24d954473f2a1a3eb5832a877edffa4f)。
+- 数据 `/mnt/sdd3/xuancheng/code/github/SkillOpt/data/triviaqa_split`（训练 1,600 题、dev 200 题、test 1,000 题），每轮 40 步，4 轮共 160 步。
+
+| 组别 | tmux 会话 / 同名 socket | CPU 结果绝对路径 |
+|---|---|---|
+| 仅温和 | `skillopt-triviaqa-ds41f1017-w4-seed42-20261216_105233-mild` | `/mnt/sdd3/xuancheng/triviaqa-original-runs/skillopt_triviaqa_deepseek-v4.1-flash-1017_w4_seed42_20261216_105233_mild` |
+| 温和＋OHEM | `skillopt-triviaqa-ds41f1017-w4-seed42-20261216_105233-ohem_q025` | `/mnt/sdd3/xuancheng/triviaqa-original-runs/skillopt_triviaqa_deepseek-v4.1-flash-1017_w4_seed42_20261216_105233_ohem_q025` |
+| 温和＋配对随机 | `skillopt-triviaqa-ds41f1017-w4-seed42-20261216_105233-random_matched_q025` | `/mnt/sdd3/xuancheng/triviaqa-original-runs/skillopt_triviaqa_deepseek-v4.1-flash-1017_w4_seed42_20261216_105233_random_matched_q025` |
+| 温和＋固定 25% 随机 | `skillopt-triviaqa-ds41f1017-w4-seed42-20261216_105233-fixed_random_r025` | `/mnt/sdd3/xuancheng/triviaqa-original-runs/skillopt_triviaqa_deepseek-v4.1-flash-1017_w4_seed42_20261216_105233_fixed_random_r025` |
+| 温和＋固定 50% 随机 | `skillopt-triviaqa-ds41f1017-w4-seed42-20261216_105233-fixed_random_r050` | `/mnt/sdd3/xuancheng/triviaqa-original-runs/skillopt_triviaqa_deepseek-v4.1-flash-1017_w4_seed42_20261216_105233_fixed_random_r050` |
+| 温和＋固定 75% 随机 | `skillopt-triviaqa-ds41f1017-w4-seed42-20261216_105233-fixed_random_r075` | `/mnt/sdd3/xuancheng/triviaqa-original-runs/skillopt_triviaqa_deepseek-v4.1-flash-1017_w4_seed42_20261216_105233_fixed_random_r075` |
+
+#### BIRD · `seed=42`
+
+- 固定 25% 组于 2026-12-17 03:24:38 启动，固定 50% 组于 03:24:39 启动，每组答题及反思并发 `8`，批次 `20261217_032438`，提交 [`7b436d2`](https://github.com/koenshen/SkillOpt/tree/7b436d2c24d954473f2a1a3eb5832a877edffa4f)。
+- 数据 `/mnt/sdd3/xuancheng/code/github/SkillOpt/data/bird_split`（训练 834 题、dev 200 题、test 500 题），每轮 21 步，4 轮共 84 步。
+
+| 组别 | tmux 会话 / 同名 socket | CPU 结果绝对路径 |
+|---|---|---|
+| 温和＋固定 25% 随机 | `skillopt-bird-ds41f1017-w8-seed42-20261217_032438-fixed_random_r025` | `/mnt/sdd3/xuancheng/bird-original-runs/skillopt_bird_deepseek-v4.1-flash-1017_w8_seed42_20261217_032438_fixed_random_r025` |
+| 温和＋固定 50% 随机 | `skillopt-bird-ds41f1017-w8-seed42-20261217_032438-fixed_random_r050` | `/mnt/sdd3/xuancheng/bird-original-runs/skillopt_bird_deepseek-v4.1-flash-1017_w8_seed42_20261217_032438_fixed_random_r050` |
 
 ### Qwen
 
