@@ -39,6 +39,8 @@ from urllib.parse import urlsplit
 
 from openai import OpenAI
 
+from skillopt.model.trace_recorder import record_success
+
 from skillopt.model.common import (
     TokenTracker,
     compat_message_from_chat_message,
@@ -349,6 +351,7 @@ def _chat_messages_impl(
     deployment: str | None = None,
     timeout: float | None = None,
 ) -> tuple[Any, dict[str, int]]:
+    trace_dir = os.environ.get("LLM_TRACE_DIR")
     with _step_usage_lock:
         usage_destination = _step_usage
     config = _config_for(role)
@@ -432,6 +435,8 @@ def _chat_messages_impl(
                     f"Retry rounds: {quota_rounds}/{_QUOTA_ROUNDS} Total wait: {elapsed}",
                     flush=True,
                 )
+            if trace_dir:
+                record_success(trace_dir, role, stage, kwargs, resp)
             return result, usage_info
     raise RuntimeError(
         f"OpenAI-compatible chat call failed after {retries} retries: {last_err}"
