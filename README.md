@@ -139,7 +139,68 @@ printf '\n请记住本批结果目录：%s\n' "$BATCH_DIR"
 
 ---
 
-## 第二部分　GLM、DeepSeek 和 Qwen 实验运行记录
+## 第二部分　GLM 和 DeepSeek 实验运行记录
+
+### 实验通用配置与特殊设置
+
+后续实验统一采用以下配置。复现历史实验时，以各批次记录的模型、网关、并发和提交版本为准。
+
+#### 通用配置
+
+```bash
+export OPENAI_COMPATIBLE_BASE_URL="https://apicz.boyuerichdata.com/v1"
+export OPENAI_COMPATIBLE_API_KEY="<API_KEY>"
+export OPENAI_COMPATIBLE_MODEL="<MODEL_NAME>"
+
+export OPTIMIZER_OPENAI_COMPATIBLE_MAX_TOKENS=131072
+export TARGET_OPENAI_COMPATIBLE_MAX_TOKENS=131072
+export SKILLOPT_WORKERS=24
+```
+
+| 模型 | `MODEL_NAME` |
+|---|---|
+| DeepSeek | `deepseek-v4.1-flash-1017` |
+| GLM | `z-ai/glm-5.3-flash` |
+
+Trace 记录为可选项。使用 `https://apicz.boyuerichdata.com/v1` 作为 `OPENAI_COMPATIBLE_BASE_URL` 时，建议开启 Trace。若要开启，先将 `RESULT_DIR` 设为本组结果目录的绝对路径，再执行下方命令。
+
+```bash
+export LLM_TRACE_DIR="$RESULT_DIR/traces"
+```
+
+#### Benchmark 特殊设置
+
+| Benchmark | Train / Dev / Test 题数 | 特殊设置 |
+|---|---|---|
+| SearchQA | 400 / 200 / 1,400 | 无 |
+| TriviaQA | 1,600 / 200 / 1,000 | 无 |
+| BIRD | 834 / 200 / 500 | SQL 超时统一为 300 秒 |
+
+#### Baseline 特殊设置
+
+SkillOpt 和 SkillCome 的训练参数通过 `--cfg-options` 传入。每次重复实验从 `42`、`43`、`44` 中选一个训练种子，保持数据划分不变。下表以 `43` 为例。
+
+| 方法 | 适用情况 | 参数或操作 |
+|---|---|---|
+| SkillOpt | 重复实验 | `train.seed=43` |
+| SkillOpt | 配对随机 | `train.sampling_reference="$OHEM_DIR" train.sampling_wait_seconds=21600` |
+| SkillOpt | BIRD | `env.sql_timeout=300` |
+| SkillCome | 重复实验 | `seed=43` |
+| SkillCome | 严格 RTS 25% | `sampling_mode=fixed_random fixed_keep_ratio=0.25 fixed_budget=cumulative` |
+| SkillCome | BIRD | `sql_timeout=300` |
+| SkillGen | 全部实验 | 另设 `EMBEDDING_BASE_URL=https://api.siliconflow.cn/v1/embeddings`、`EMBEDDING_MODEL=BAAI/bge-m3` 和 `EMBEDDING_API_KEY` |
+| SkillLens | GLM | `export REASONING_EFFORT=""` |
+| SkillLens | DeepSeek | `unset REASONING_EFFORT` |
+| SkillGen、SkillLens、EvoSkill | BIRD | `export BIRD_SQL_TIMEOUT=300` |
+| SkillGen、SkillLens、EvoSkill | 重复实验 | 保持原版参数，独立运行三次，用 `rep1`、`rep2`、`rep3` 区分 |
+
+#### 其他运行约定
+
+- 每组使用独立的 tmux 会话和结果目录。目录名包含方法、模型、采样策略、seed 或重复编号及时间戳。
+- 配对随机组先将 `OHEM_DIR` 设为同模型、同任务、同 seed 的 OHEM 结果目录，每步最多等待 6 小时。
+- SkillOpt 和 SkillCome 保持原有训练步数，关闭激进训练早停。其他参数沿用各方法的原版配置。
+
+---
 
 以下时间均为北京时间。未单独标注的实验使用 SearchQA 和 `seed=42`。
 
@@ -239,16 +300,3 @@ printf '\n请记住本批结果目录：%s\n' "$BATCH_DIR"
 |---|---|---|
 | 温和＋固定 25% 随机 | `skillopt-bird-ds41f1017-w8-seed42-sql300-20261217_104202-fixed_random_r025` | `/mnt/sdd3/xuancheng/bird-original-runs/skillopt_bird_deepseek-v4.1-flash-1017_w8_seed42_sql300_20261217_104202_fixed_random_r025` |
 | 温和＋固定 50% 随机 | `skillopt-bird-ds41f1017-w8-seed42-sql300-20261217_104202-fixed_random_r050` | `/mnt/sdd3/xuancheng/bird-original-runs/skillopt_bird_deepseek-v4.1-flash-1017_w8_seed42_sql300_20261217_104202_fixed_random_r050` |
-
-### Qwen
-
-- 模型 `Qwen3.8-27B`，API `http://106.75.235.194:6077/v1`，每组答题及反思并发 `1`。
-- 五组于 2026-12-13 22:31:11 启动，批次 `20261213_223111`，提交 [`14cb62f`](https://github.com/koenshen/SkillOpt/tree/14cb62fb2fc191cc3275f3bbd4ef94f4cee313fd)。
-
-| 组别 | tmux 会话 / 同名 socket | CPU 结果绝对路径 |
-|---|---|---|
-| 原版 | `skillopt-searchqa-qwen38-27b-w1-20261213_223111-full` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_Qwen3.8-27B_w1_20261213_223111_full` |
-| 仅温和 | `skillopt-searchqa-qwen38-27b-w1-20261213_223111-mild` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_Qwen3.8-27B_w1_20261213_223111_mild` |
-| 温和＋OHEM | `skillopt-searchqa-qwen38-27b-w1-20261213_223111-ohem_q025` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_Qwen3.8-27B_w1_20261213_223111_ohem_q025` |
-| 温和＋配对随机 | `skillopt-searchqa-qwen38-27b-w1-20261213_223111-random_matched_q025` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_Qwen3.8-27B_w1_20261213_223111_random_matched_q025` |
-| 温和＋固定 50% 随机 | `skillopt-searchqa-qwen38-27b-w1-20261213_223111-fixed_random_r050` | `/mnt/sdd3/xuancheng/searchqa-original-runs/skillopt_searchqa_Qwen3.8-27B_w1_20261213_223111_fixed_random_r050` |
