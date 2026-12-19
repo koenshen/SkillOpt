@@ -228,7 +228,7 @@ SkillOpt 和 SkillCome 的训练参数通过 `--cfg-options` 传入。每次重�
 
 ### DeepSeek
 
-- 模型 `deepseek-v4.1-flash-1017`，API `https://token.sensetime.com/api/v1`。
+- 模型 `deepseek-v4.1-flash-1017`，SearchQA 和 TriviaQA 使用商汤 API `https://token.sensetime.com/api/v1`。
 - SearchQA 的 `seed=43`、`seed=44` 和 TriviaQA 的 `seed=42` 配对随机组均设置 `train.sampling_wait_seconds=21600`。
 
 #### SearchQA · `seed=42`
@@ -289,3 +289,15 @@ SkillOpt 和 SkillCome 的训练参数通过 `--cfg-options` 传入。每次重�
 | 温和＋固定 25% 随机 | `skillopt-triviaqa-ds41f1017-w4-seed42-20261216_105233-fixed_random_r025` | `/mnt/sdd3/xuancheng/triviaqa-original-runs/skillopt_triviaqa_deepseek-v4.1-flash-1017_w4_seed42_20261216_105233_fixed_random_r025` |
 | 温和＋固定 50% 随机 | `skillopt-triviaqa-ds41f1017-w4-seed42-20261216_105233-fixed_random_r050` | `/mnt/sdd3/xuancheng/triviaqa-original-runs/skillopt_triviaqa_deepseek-v4.1-flash-1017_w4_seed42_20261216_105233_fixed_random_r050` |
 | 温和＋固定 75% 随机 | `skillopt-triviaqa-ds41f1017-w4-seed42-20261216_105233-fixed_random_r075` | `/mnt/sdd3/xuancheng/triviaqa-original-runs/skillopt_triviaqa_deepseek-v4.1-flash-1017_w4_seed42_20261216_105233_fixed_random_r075` |
+
+#### BIRD · `seed=42`
+
+- 两组于 2026-12-19 09:33:09 启动，每组答题及反思并发 `24`，批次 `20261219_093309`，提交 [`65cb57d`](https://github.com/koenshen/SkillOpt/tree/65cb57dff19e4270adfc8244a07632b2a2f8ed7e)。
+- 两组均使用新渠道 `https://apicz.boyuerichdata.com/v1`，答题端和优化器均开启完整 Trace（`LLM_TRACE_DIR="$RESULT_DIR/traces"`）。
+- SQL 执行超时为 `300s`（`env.sql_timeout=300`），预测 SQL 和标准答案 SQL 共用该时限。
+- 数据 `/mnt/sdd3/xuancheng/code/github/SkillOpt/data/bird_split`（训练 834 题、dev 200 题、test 500 题），每轮 21 步，4 轮共 84 步。
+
+| 组别 | tmux 会话 / 同名 socket | CPU 结果绝对路径 |
+|---|---|---|
+| 温和＋固定 25% 随机 | `skillopt-bird-ds1017-apicz-w24-seed42-sql300-20261219_093309-r025` | `/mnt/sdd3/xuancheng/bird-original-runs/skillopt_bird_deepseek-v4.1-flash-1017_apicz_w24_seed42_sql300_20261219_093309_fixed_random_r025` |
+| 温和＋固定 50% 随机 | `skillopt-bird-ds1017-apicz-w24-seed42-sql300-20261219_093309-r050` | `/mnt/sdd3/xuancheng/bird-original-runs/skillopt_bird_deepseek-v4.1-flash-1017_apicz_w24_seed42_sql300_20261219_093309_fixed_random_r050` |
