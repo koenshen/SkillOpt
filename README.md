@@ -168,6 +168,29 @@ Trace 记录为可选项。使用 `https://apicz.boyuerichdata.com/v1` 作为 `O
 export LLM_TRACE_DIR="$RESULT_DIR/traces"
 ```
 
+#### SkillOpt 从指定训练步恢复（可选）
+
+仅在原实验已停止、初始 Dev 完整且已确认首次受影响的训练步时使用。先检查日志，再指定**需要重做的第一步**，从 1 开始编号。例如第 148 步首次受影响，即使旧目录已经写到了第 150 步，也只保留第 1–147 步。
+
+```bash
+export SKILLOPT_RESUME_FROM="/absolute/path/to/old_run"
+export SKILLOPT_RESUME_STEP=148
+export RESULT_DIR="/absolute/path/to/new_run"
+export LLM_TRACE_DIR="$RESULT_DIR/traces"  # 若不开 Trace 则 unset LLM_TRACE_DIR
+```
+
+沿用原来单组训练的命令，将 `env.out_root` 指向 `"$RESULT_DIR"`。输出目录必须与旧目录分开且为空，允许启动器预先写入 `run.log` 和 `commit.txt`。保持模型、数据集、种子、采样、并发、超时及 token 上限等设置一致。请勿把这两个恢复变量用于批量启动。普通运行前执行 `unset SKILLOPT_RESUME_FROM SKILLOPT_RESUME_STEP`。
+
+- 支持 SearchQA 系列（含 TriviaQA）和 BIRD 的常规 patch 更新、固定学习率控制（含 cosine 调度）、ESV 和训练采样。暂不支持训练级早停、Skill-aware 反思及带验证门控的慢更新。
+- 恢复时核对配置、Skill 快照和历史记录，遇到缺失或不一致会报错。若上一轮的慢更新或 Meta Skill 未完整写入，请从上一轮最后一个训练步重新计算。程序不会自动判断哪一步受到了渠道故障影响。
+- 旧目录保持只读。新目录仅复制恢复所需的历史文件，不复用重做步骤的答卷。
+
+**注意：同一组实验恢复后可能有多个 Trace 目录。** 每次开启 Trace 时，新请求写入本次结果目录的 `traces/`，旧 Trace 不会自动复制或合并。未开启 Trace 的运行段不会补录。
+
+- **打包交付**时，从最后一次运行的结果目录开始，按 `resume.json` 的 `source` 逐级回溯到最初的实验目录。保留所有来源目录，按运行目录名分开打包各段的 `traces/target.jsonl` 和 `traces/optimizer.jsonl`，避免同名文件互相覆盖。各段的 `first_redone_step` 标明从哪一步开始重做。
+- **论文统计**使用最后一次恢复完成后的 `summary.json` 顶层字段 `step_train_dev_tokens`。它已合并保留步骤与重跑步骤的输入、输出 token，包含步内优化和 Dev，不包含初始评估、轮末更新或 Test。有逐请求记录时会计入迟到回执。旧 Trace 可能含有被废弃步骤的请求，直接累加各段 Trace 会把这些请求也算进去。实际费用另计。
+- `token_summary` 和 `total_wall_time_s` 只描述本次进程。
+
 #### Benchmark 特殊设置
 
 | Benchmark | Train / Dev / Test 题数 | 特殊设置 |

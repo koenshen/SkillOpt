@@ -747,6 +747,10 @@ class ReflACTTrainer:
         cfg = self.cfg
         adapter = self.adapter
         out_root = cfg["out_root"]
+        rollback = None
+        if os.environ.get("SKILLOPT_RESUME_FROM") or os.environ.get("SKILLOPT_RESUME_STEP"):
+            from skillopt.engine.resume import Rollback, step_tokens
+            rollback = Rollback.from_env(out_root)
         os.makedirs(out_root, exist_ok=True)
 
         # Backends must be visible during adapter setup.  SpreadsheetBench, for
@@ -957,6 +961,12 @@ class ReflACTTrainer:
         if "qwen_chat" in (cfg.get("optimizer_backend"), cfg.get("target_backend"), cfg.get("backend")):
             cfg["resolved_qwen_thinking_modes"] = get_qwen_thinking_modes()
 
+        if rollback:
+            dev_items, _ = _build_eval_env("valid_seen", cfg["sel_env_num"], seed)
+            prefix, state, restored_cache, resume_info = rollback.prepare(cfg, skill_init, dev_items)
+            _save_history(out_root, prefix)
+            _save_runtime_state(out_root, state)
+
         sampling_mode = cfg.get("sampling_mode", "all")
         train_sampler = None
         if sampling_mode != "all":
@@ -1035,7 +1045,8 @@ class ReflACTTrainer:
             )
             best_origin = str(runtime_state.get("best_origin") or current_origin)
             resume_from = last_step + 1
-            scheduler.load_state_dict({"current_step": last_step})
+            schedule_step = resume_info["scheduler_steps"] if rollback else last_step
+            scheduler.load_state_dict({"current_step": schedule_step})
             print(
                 f"  [resume] from step {resume_from}  "
                 f"current={current_score:.4f} best={best_score:.4f} "
@@ -1126,6 +1137,9 @@ class ReflACTTrainer:
             partial = (rec.get("selection_early_stop") or {}).get("stopped")
             if sh and rec.get("selection_hard") is not None and not partial:
                 sel_cache[sh] = (rec["selection_hard"], rec["selection_soft"])
+
+        if rollback:
+            sel_cache = restored_cache
 
         # ── Baseline evaluation on selection set ─────────────────────────
         # `use_gate=False` keeps validation running (selection rollout +
@@ -1352,6 +1366,10 @@ class ReflACTTrainer:
         for epoch in range(1, num_epochs + 1):
             if train_es_stopped_at is not None:
                 break
+            if rollback and epoch * steps_per_epoch < resume_from:
+                # Its slow update and meta skill are already in the retained state.
+                global_step = epoch * steps_per_epoch
+                continue
             if dataloader is not None:
                 epoch_batches = dataloader.plan_train_epoch(
                     epoch=epoch,
@@ -1371,7 +1389,7 @@ class ReflACTTrainer:
             # Step buffer: accumulates per-step context (failure patterns +
             # rejected edits) within this epoch so optimizers see full history.
             step_buffer: list[dict] = []
-            if train_sampler is not None and resume_from > 1:
+            if (train_sampler is not None or rollback) and resume_from > 1:
                 for rec in history:
                     if rec.get("epoch") == epoch and rec["step"] < resume_from:
                         digest = os.path.join(out_root, "steps", f"step_{rec['step']:04d}", "trajectory_digest.json")
@@ -2819,6 +2837,10 @@ class ReflACTTrainer:
             "total_wall_time_s": round(total_wall, 1),
             "token_summary": token_summary,
         }
+        if rollback:
+            summary["resume"] = resume_info
+            summary["token_summary_scope"] = "current_process"
+            summary["step_train_dev_tokens"] = step_tokens(history)
         if train_sampler is not None:
             batches = [b for rec in history for b in rec["training_sampling"]]
             summary["training_sampling"] = {
