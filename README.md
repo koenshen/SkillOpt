@@ -191,6 +191,23 @@ export LLM_TRACE_DIR="$RESULT_DIR/traces"  # 若不开 Trace 则 unset LLM_TRACE
 - **论文统计**使用最后一次恢复完成后的 `summary.json` 顶层字段 `step_train_dev_tokens`。它已合并保留步骤与重跑步骤的输入、输出 token，包含步内优化和 Dev，不包含初始评估、轮末更新或 Test。有逐请求记录时会计入迟到回执。旧 Trace 可能含有被废弃步骤的请求，直接累加各段 Trace 会把这些请求也算进去。实际费用另计。
 - `token_summary` 和 `total_wall_time_s` 只描述本次进程。
 
+#### SkillCome 从指定训练步恢复（可选）
+
+默认不设置恢复变量。确认原进程已停止后，先按 [SkillCome README](https://github.com/koenshen/SkillCome/blob/main/README.md) 第 2、3 节配置模型、密钥和并发，并在同一 Bash 终端定义 `run_skillcome`。下面以 BIRD 原版、seed 42 为例，保留第 1–33 步，从第 34 步重新采样。函数会创建独立的 tmux 和新结果目录，括号内的设置只对本次启动生效。
+
+```bash
+(
+  export SKILLCOME_RESUME_FROM="/absolute/path/to/previous_run"
+  export SKILLCOME_RESUME_STEP=34
+  TRACE=1
+  run_skillcome bird full 42
+)
+```
+
+- 指定**需要重做的第一步**，从 1 开始。模型标识、数据、种子、策略、并发、超时和 token 上限沿用原实验。若轮末慢更新或 Meta Skill 未写完，从该轮最后一步重做。仅重测 Test 时填总步数加一。
+- 恢复会重建采样器、双重记忆、编辑预算和验证历史。新旧 Trace 分段保存，按 `resume.json` 的 `source` 和 `first_redone_step` 追溯。旧实验没有累计快照时，须保留原始 Trace 和文件时间戳，迟到回执可能造成边界误差。续跑后保留 `resume_usage/`，供再次恢复。
+- **论文统计**读取新目录 `phase_token_usage.json` 的 `train_dev`，已包含保留步骤的消耗，请勿再加旧目录。`summary.json` 的 `token_summary` 包含有效历史和本次调用，`segment_token_summary` 与耗时只覆盖本次进程。
+
 #### Benchmark 特殊设置
 
 | Benchmark | Train / Dev / Test 题数 | 特殊设置 |
