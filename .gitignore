@@ -9,6 +9,8 @@ data/*
 !data/README.md
 !data/searchqa_id_split/
 !data/searchqa_id_split/**
+!data/triviaqa_id_split/
+!data/triviaqa_id_split/**
 !data/livemathematicianbench_id_split/
 !data/livemathematicianbench_id_split/**
 !data/docvqa_id_split/

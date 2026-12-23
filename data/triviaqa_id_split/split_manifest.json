@@ -1,0 +1,25 @@
+{
+  "benchmark": "TriviaQA",
+  "manifest_type": "id_split",
+  "source_repo": "mandarjoshi/trivia_qa",
+  "source_repo_type": "dataset",
+  "source_revision": "0f7faf33a3908546c6fd5b73a660e0f8ff173c2f",
+  "config_name": "rc.web",
+  "source_split": "validation",
+  "source_id_field": "question_id",
+  "rule": "Original validation split stratified by answer type and question source. The stored IDs define membership and order.",
+  "seed": 42,
+  "counts": {
+    "train": 1600,
+    "val": 200,
+    "test": 1000
+  },
+  "item_fields": [
+    "id"
+  ],
+  "materialized_sha256": {
+    "train": "a0e76bd7cf34e982a54cba79802dccd708976797606c016b8b73bebee7ed2186",
+    "val": "e253d0b6f859f8880cfe296987040ab3f7597453df15a2c89b4a273f9849e231",
+    "test": "4357817d0c9c16022597cab1d74b5ba733f476798767799397cece9dc0348262"
+  }
+}

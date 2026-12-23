@@ -1,58 +1,31 @@
-"""Materialize TriviaQA (rc.web) into SkillOpt's SearchQA item format.
+"""Restore the fixed TriviaQA rc.web splits in the order of the released IDs.
 
-The ``rc.web`` configuration pairs each question with (a) the matched
-Wikipedia entity page and (b) eight web search snippets.  Context is built
-from both, in the ``[DOC]`` format the SearchQA adapter truncates on.
-
-Difficulty is controlled by the answer type (``WikipediaEntity`` needs an
-exact entity name, ``Numerical``/``FreeForm``/``Range`` do not) and by the
-question source.  Both are known to differ a lot between contiguous slices of
-the released file, so the split is stratified on ``(answer_type, source)``.
-
-The released TriviaQA test split has placeholder answers (``<unk>``), so this
-script splits the validation split instead; the train split is not used.
-
-Usage::
-
-    python scripts/materialize_triviaqa.py \
-        --output-dir data/triviaqa_split \
-        --train 1600 --val 200 --test 1000
+Run `python scripts/materialize_triviaqa.py` to rebuild data/triviaqa_split.
+The manifest pins the source revision and hashes of all three runnable files.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from scripts.qa_split_utils import (  # noqa: E402
-    check_splits,
-    doc_block,
-    join_doc_blocks,
-    stratified_split,
-    stratum_report,
-    write_splits,
-)
+from scripts.qa_split_utils import doc_block, join_doc_blocks  # noqa: E402
 
-DEFAULT_DATASET = "mandarjoshi/trivia_qa"
-DEFAULT_CONFIG = "rc.web"
+SPLITS = ("train", "val", "test")
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dataset", default=DEFAULT_DATASET)
-    parser.add_argument("--config-name", default=DEFAULT_CONFIG, help="rc.web | rc")
-    parser.add_argument("--source-split", default="validation",
-                        help="validation (the test split has <unk> answers)")
+    parser.add_argument("--manifest-dir", type=Path, default=PROJECT_ROOT / "data" / "triviaqa_id_split")
     parser.add_argument("--output-dir", type=Path, default=PROJECT_ROOT / "data" / "triviaqa_split")
-    parser.add_argument("--train", type=int, default=1600)
-    parser.add_argument("--val", type=int, default=200)
-    parser.add_argument("--test", type=int, default=1000)
-    parser.add_argument("--seed", type=int, default=42)
     return parser.parse_args()
 
 
@@ -98,62 +71,93 @@ def normalize_row(row: dict) -> dict:
     }
 
 
-def difficulty_key(item: dict) -> str:
-    return f"{item['task_type']}/{item['source']}"
+def load_manifest(manifest_dir: Path) -> tuple[dict, dict[str, list[str]]]:
+    manifest = json.loads((manifest_dir / "split_manifest.json").read_bytes())
+    split_ids = {}
+    seen = set()
+    for split in SPLITS:
+        path = manifest_dir / split / "items.json"
+        ids = [item["id"] for item in json.loads(path.read_bytes())]
+        if len(ids) != manifest["counts"][split]:
+            raise ValueError(f"TriviaQA {split}: unexpected ID count in {path}")
+        for item_id in ids:
+            if not isinstance(item_id, str) or not item_id:
+                raise ValueError(f"Invalid TriviaQA ID in {path}")
+            if item_id in seen:
+                raise ValueError(f"Duplicate TriviaQA ID {item_id!r} in {path}")
+            seen.add(item_id)
+        split_ids[split] = ids
+    return manifest, split_ids
+
+
+def materialize_triviaqa_splits(
+    rows: Iterable[dict], manifest: dict, split_ids: dict[str, list[str]], output_dir: Path
+) -> None:
+    wanted = {item_id for ids in split_ids.values() for item_id in ids}
+    selected = {}
+    for row in rows:
+        item_id = str(row["question_id"])
+        if item_id not in wanted:
+            continue
+        if item_id in selected:
+            raise ValueError(f"Duplicate TriviaQA source ID {item_id!r}")
+        item = normalize_row(row)
+        if not item["context"]:
+            raise ValueError(f"TriviaQA row {item_id!r} has no usable context")
+        selected[item_id] = item
+
+    missing = sorted(wanted - selected.keys())
+    if missing:
+        raise ValueError(f"TriviaQA source missing {len(missing)} IDs: {missing[:5]}")
+
+    # Verify every split before replacing any file. Match the original UTF-8
+    # serialization exactly, including indentation and the absence of a final LF.
+    payloads = {}
+    for split in SPLITS:
+        items = [selected[item_id] for item_id in split_ids[split]]
+        data = json.dumps(items, ensure_ascii=False, indent=2).encode("utf-8")
+        digest = hashlib.sha256(data).hexdigest()
+        if digest != manifest["materialized_sha256"][split]:
+            raise ValueError(f"TriviaQA {split}: SHA-256 mismatch for items.json (got {digest})")
+        payloads[split] = data
+
+    for split, data in payloads.items():
+        path = output_dir / split / "items.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+    info = {
+        "benchmark": "triviaqa",
+        "source_repo": manifest["source_repo"],
+        "source_revision": manifest["source_revision"],
+        "config_name": manifest["config_name"],
+        "source_split": manifest["source_split"],
+        "counts": manifest["counts"],
+        "item_fields": ["id", "question", "context", "answers", "task_type", "source"],
+        "split_method": "fixed IDs in manifest order",
+        "materialized_sha256": manifest["materialized_sha256"],
+    }
+    (output_dir / "split_manifest.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
 
 
 def main() -> None:
     args = parse_args()
+    if args.manifest_dir.resolve() == args.output_dir.resolve():
+        raise SystemExit("The output directory must differ from the ID manifest directory")
+    manifest, split_ids = load_manifest(args.manifest_dir)
     try:
         from datasets import load_dataset
     except ImportError as exc:  # pragma: no cover - environment guard
-        raise SystemExit(
-            "Missing dependency 'datasets'. Install with:\n"
-            "  python -m pip install 'skillopt[searchqa]'"
-        ) from exc
+        raise SystemExit("Install the dataset dependency with: pip install 'skillopt[searchqa]'") from exc
 
-    sizes = {"train": args.train, "val": args.val, "test": args.test}
-    total = sum(sizes.values())
-    print(f"Loading {args.dataset} [{args.config_name}] split={args.source_split} ...")
-    rows = load_dataset(args.dataset, args.config_name, split=args.source_split)
-    print(f"  pool size: {len(rows)} (need {total})")
-    if len(rows) < total:
-        raise SystemExit(f"pool has {len(rows)} rows, need {total}")
-
-    items = []
-    skipped = 0
-    for row in rows:
-        try:
-            item = normalize_row(row)
-        except ValueError:
-            skipped += 1
-            continue
-        if not item["context"]:
-            skipped += 1
-            continue
-        items.append(item)
-    print(f"  usable items: {len(items)} (skipped {skipped}: placeholder answer or empty context)")
-
-    splits = stratified_split(items, sizes, difficulty_key, seed=args.seed)
-    check_splits(splits, difficulty_key, tol=0.02)
-    counts = write_splits(
-        args.output_dir,
-        splits,
-        source=f"{args.dataset} [{args.config_name}] split={args.source_split}",
-        benchmark="triviaqa",
-        extra_manifest={
-            "config_name": args.config_name,
-            "source_split": args.source_split,
-            "seed": args.seed,
-            "train_size": args.train,
-            "val_size": args.val,
-            "test_size": args.test,
-            "difficulty_key": "answer_type/source",
-        },
+    rows = load_dataset(
+        manifest["source_repo"],
+        manifest["config_name"],
+        split=manifest["source_split"],
+        revision=manifest["source_revision"],
     )
-    print(f"Wrote TriviaQA splits to {args.output_dir.resolve()}: {counts}")
-    for name, share in sorted(stratum_report(splits, difficulty_key).items()):
-        print(f"  {name}: " + ", ".join(f"{k}={v:.2%}" for k, v in share.items()))
+    materialize_triviaqa_splits(rows, manifest, split_ids, args.output_dir)
+    print(f"Verified and wrote TriviaQA splits to {args.output_dir.resolve()}: {manifest['counts']}")
 
 
 if __name__ == "__main__":
