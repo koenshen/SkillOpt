@@ -961,6 +961,31 @@ class ReflACTTrainer:
         if "qwen_chat" in (cfg.get("optimizer_backend"), cfg.get("target_backend"), cfg.get("backend")):
             cfg["resolved_qwen_thinking_modes"] = get_qwen_thinking_modes()
 
+        # Scale only the selection scheduler. Reflection still uses the original edit_budget.
+        selection_max = cfg["edit_budget"]
+        selection_min = cfg.get("min_edit_budget", 2)
+        if "selection_budget_multiplier" in cfg:
+            multiplier = cfg["selection_budget_multiplier"]
+            if type(multiplier) is not int or multiplier < 1:
+                raise ValueError("optimizer.selection_budget_multiplier must be a positive integer")
+            if lr_control_mode != "fixed" or cfg.get("lr_scheduler") == "autonomous":
+                raise ValueError("optimizer.selection_budget_multiplier requires a fixed, non-autonomous schedule")
+            selection_max *= multiplier
+            selection_min *= multiplier
+            print(f"  [config] selection_budget_multiplier={multiplier} "
+                  f"selection_max={selection_max} selection_min={selection_min} "
+                  f"reflection_budget={cfg['edit_budget']}")
+
+        # In-place resumes bypass Rollback.prepare's configuration check.
+        config_path = os.path.join(out_root, "config.json")
+        if os.path.isfile(config_path) and any(
+            os.path.isfile(os.path.join(out_root, name)) for name in ("history.json", "runtime_state.json")
+        ):
+            with open(config_path) as f:
+                previous = json.load(f)
+            if previous.get("selection_budget_multiplier", 1) != cfg.get("selection_budget_multiplier", 1):
+                raise ValueError("Cannot change selection_budget_multiplier when resuming in place")
+
         if rollback:
             dev_items, _ = _build_eval_env("valid_seen", cfg["sel_env_num"], seed)
             prefix, state, restored_cache, resume_info = rollback.prepare(cfg, skill_init, dev_items)
@@ -977,15 +1002,15 @@ class ReflACTTrainer:
             raise ValueError("This run used training sampling. Resume with its recorded configuration.")
 
         # Save config after deriving runtime values.
-        with open(os.path.join(out_root, "config.json"), "w") as f:
+        with open(config_path, "w") as f:
             json.dump(_redact_cfg(cfg), f, indent=2, ensure_ascii=False)
 
         train_pool_size = train_size
 
         scheduler = build_scheduler(
             mode=cfg.get("lr_scheduler", "constant"),
-            max_lr=cfg["edit_budget"],
-            min_lr=cfg.get("min_edit_budget", 2),
+            max_lr=selection_max,
+            min_lr=selection_min,
             total_steps=total_steps,
         )
 

@@ -168,6 +168,17 @@ Trace 记录为可选项。使用 `https://apicz.boyuerichdata.com/v1` 作为 `O
 export LLM_TRACE_DIR="$RESULT_DIR/traces"
 ```
 
+#### SkillOpt 只扩大编辑选择预算（可选）
+
+此设置用于检验每步允许保留更多编辑建议是否能改善 Skill。反思阶段每个小批次仍最多生成 4 条建议，选择阶段再从合并后的候选池中选取编辑。
+
+SearchQA 默认每步可保留的编辑条数上限按余弦曲线从 4 降至 2。在单组命令的 `--cfg-options` 后追加 `optimizer.selection_budget_multiplier=2`，该上限将从 8 降至 4。原版对照不传此参数。
+
+- 两组均保持 `optimizer.learning_rate=4`、`optimizer.min_learning_rate=2` 和 `optimizer.lr_scheduler=cosine`。直接调高 `optimizer.learning_rate` 会同时提高反思阶段的生成上限。
+- 倍率须为正整数，适用于 `optimizer.lr_control_mode=fixed` 的非自主调度。倍率作用于调度器的上下限，在每步取整前生效。设为 1 时预算与原版一致。
+- 候选数未超过当步预算时，直接保留全部候选。每步实际预算见 `history.json` 中的 `edit_budget`。
+- 不同预算请用独立结果目录从头运行。断点恢复时沿用原命令的参数，原来未设置的继续不设置。
+
 #### SkillOpt 从指定训练步恢复（可选）
 
 仅在原实验已停止、初始 Dev 完整且已确认首次受影响的训练步时使用。先检查日志，再指定**需要重做的第一步**，从 1 开始编号。例如第 148 步首次受影响，即使旧目录已经写到了第 150 步，也只保留第 1–147 步。
