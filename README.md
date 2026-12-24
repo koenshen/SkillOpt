@@ -208,6 +208,21 @@ export LLM_TRACE_DIR="$RESULT_DIR/traces"  # 若不开 Trace 则 unset LLM_TRACE
 - 恢复会重建采样器、双重记忆、编辑预算和验证历史。新旧 Trace 分段保存，按 `resume.json` 的 `source` 和 `first_redone_step` 追溯。旧实验没有累计快照时，须保留原始 Trace 和文件时间戳，迟到回执可能造成边界误差。续跑后保留 `resume_usage/`，供再次恢复。
 - **论文统计**读取新目录 `phase_token_usage.json` 的 `train_dev`，已包含保留步骤的消耗，请勿再加旧目录。`summary.json` 的 `token_summary` 包含有效历史和本次调用，`segment_token_summary` 与耗时只覆盖本次进程。
 
+#### SkillCome 首轮完成后并行采样（可选）
+
+默认逐轮串行采样。要在 SearchQA、TriviaQA 或 BIRD 上启用并行采样，在调用 `run_skillcome` 前设置以下变量。括号将开关限制在本次启动。
+
+```bash
+(
+  export SKILLCOME_PARALLEL_ROLLOUT=1
+  run_skillcome bird full 42
+)
+```
+
+- 每个训练步先完成第 1 轮采样，再并行执行后 7 轮。各轮共用 `SKILLOPT_WORKERS` 指定的答题并发上限，设为 24 时合计最多同时执行 24 个答题任务。
+- 结果按轮次编号汇总，补采规则不变。同轮内仍按返回顺序记录，实际延迟和超时可能影响失败摘要、后续反思输入和 token 消耗。
+- 可在上方断点恢复示例的括号内加入同一行 `export`，原实验的并发数保持不变。未设置开关或设为 `0` 时沿用串行流程。
+
 #### Benchmark 特殊设置
 
 | Benchmark | Train / Dev / Test 题数 | 特殊设置 |
