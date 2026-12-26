@@ -23,16 +23,22 @@ def _publish(path: Path, value: dict) -> None:
     """Publish immutable JSON atomically, including when a paired run is polling."""
     path.parent.mkdir(parents=True, exist_ok=True)
     if not path.exists():
-        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w", encoding="utf-8") as f:
-            temporary = Path(f.name)
-            try:
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w", encoding="utf-8") as f:
+                temporary = Path(f.name)
                 json.dump(value, f, ensure_ascii=False, indent=2, allow_nan=False)
-                f.flush()
-                os.link(temporary, path)
+            # Windows requires a closed file. rename there never replaces an existing record.
+            try:
+                if os.name == "nt":
+                    os.rename(temporary, path)
+                else:
+                    os.link(temporary, path)
                 return
             except FileExistsError:
                 pass
-            finally:
+        finally:
+            if temporary is not None:
                 temporary.unlink(missing_ok=True)
     if _read(path) != value:
         raise ValueError(f"Conflicting training sampling record: {path}")
