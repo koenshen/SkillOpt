@@ -202,6 +202,10 @@ export LLM_TRACE_DIR="$RESULT_DIR/traces"  # 若不开 Trace 则 unset LLM_TRACE
 - **论文统计**使用最后一次恢复完成后的 `summary.json` 顶层字段 `step_train_dev_tokens`。它已合并保留步骤与重跑步骤的输入、输出 token，包含步内优化和 Dev，不包含初始评估、轮末更新或 Test。有逐请求记录时会计入迟到回执。旧 Trace 可能含有被废弃步骤的请求，直接累加各段 Trace 会把这些请求也算进去。实际费用另计。
 - `token_summary` 和 `total_wall_time_s` 只描述本次进程。
 
+#### SkillCome 只扩大编辑选择预算（可选）
+
+按 [SkillCome README](https://github.com/koenshen/SkillCome/blob/main/README.md) 第 3 节定义 `run_skillcome` 后，用第四个参数指定倍率。例如，`run_skillcome searchqa rts025 42 2` 将每步编辑选择上限从 4→2 调为 8→4，普通反思和对比反思的生成上限保持不变。原版预算对照省略第四个参数。
+
 #### SkillCome 从指定训练步恢复（可选）
 
 默认不设置恢复变量。确认原进程已停止后，先按 [SkillCome README](https://github.com/koenshen/SkillCome/blob/main/README.md) 第 2、3 节配置模型、密钥和并发，并在同一 Bash 终端定义 `run_skillcome`。下面以 BIRD 原版、seed 42 为例，保留第 1–33 步，从第 34 步重新采样。函数会创建独立的 tmux 和新结果目录，括号内的设置只对本次启动生效。
