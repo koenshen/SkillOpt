@@ -520,6 +520,7 @@ for archive in archives:
 
 - 以 `experiments.csv` 中的 `baseline`、`model`、`benchmark`、`seed`、`repeat`、`strategy` 和 `result_dir` 定位实验，论文统计仅纳入符合对应实验条件的已完成结果。
 - ESV 离线回放使用原版实验的完整逐题验证结果，并结合固定验证集顺序和初始验证历史。已提前终止的部分验证记录无法用于恢复未执行题目的真实回答。
+- Table 1 中，Random 和 Ever-Wrong First 对每次训练实验各进行 20 次随机排序。第 `r` 次排序使用随机种子 `20261224 + 10000 * s + r`，其中 `s` 为训练种子，`r` 从 0 到 19。
 - OHEM 与配对随机采样分析使用 `history.json` 中的 `training_sampling` 记录，反馈统计采用第 2–4 轮。
 - 编辑预算分析使用 `n_edits_merged`、`n_edits_ranked`、`edit_apply_summary` 和 `edit_budget`。
 - 标准差沿用论文的总体标准差口径（`ddof=0`）。
