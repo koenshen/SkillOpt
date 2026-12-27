@@ -299,3 +299,260 @@ SkillOpt 和 SkillCome 的训练参数通过 `--cfg-options` 传入。每次重�
 - 每组使用独立的 tmux 会话和结果目录。目录名包含方法、模型、采样策略、seed 或重复编号及时间戳。
 - 配对随机组先将 `OHEM_DIR` 设为同模型、同任务、同 seed 的 OHEM 结果目录，每步最多等待 6 小时。
 - SkillOpt 和 SkillCome 保持原有训练步数，关闭激进训练早停。其他参数沿用各方法的原版配置。
+
+## 第三部分　服务器迁移与实验数据备份
+
+### 1. 备份位置与范围
+
+原 CPU 服务器（`ssh cpu`）上的实验产物已分两轮进行无损压缩备份，保存在本地 Mac 的下载目录：
+
+```text
+/Users/xuancheng/Downloads/
+├── skillopt-csv-first-20261223-6c9e227.tar.zst
+├── skillopt-csv-first-20261223-6c9e227.tar.zst.sha256
+├── skillopt-csv-second-20261227-79bf5c3.tar.zst
+└── skillopt-csv-second-20261227-79bf5c3.tar.zst.sha256
+```
+
+| 备份 | CSV 对应版本 | 实验目录 | 实验文件 | 原始大小 | 压缩大小 |
+|---|---|---:|---:|---:|---:|
+| 第一轮 | `6c9e227` | 211 | 5,817,158 | 71.23 GiB | 6.71 GiB |
+| 第二轮（增量） | `79bf5c3` | 49 | 1,189,512 | 23.38 GiB | 1.56 GiB |
+| 合计 | | 260 | 7,006,670 | 94.60 GiB | 8.28 GiB |
+
+两轮备份的实验目录互不重叠，覆盖上述 CSV 版本中原 CPU 服务器上全部现存的相关实验目录，包括历史失败实验、中断实验及断点恢复来源目录。
+
+备份保留 SearchQA、TriviaQA 和 BIRD 的实验产物。Git 已追踪的源码、原始数据集、数据库、虚拟环境及其他服务器上的实验不在备份范围内。
+
+### 2. 备份内容与目录结构
+
+压缩包保留相对于原服务器 `/mnt/sdd3/xuancheng/` 的目录结构。
+
+```text
+├── searchqa-original-runs/
+├── triviaqa-original-runs/
+├── bird-original-runs/
+├── code/github/SkillOpt/outputs/
+└── manifest/
+    ├── directories.csv
+    ├── files.sha256
+    ├── git_commits.csv
+    ├── counts.json
+    ├── deferred.csv
+    ├── unavailable_historical.csv
+    └── RESTORE.txt
+```
+
+不同算法的输出结构有所差异。以下为 SkillOpt 和 SkillCome 的主要分析文件。
+
+| 相对实验目录的路径 | 用途 |
+|---|---|
+| `config.json` | 实验参数及模型配置 |
+| `history.json` | 训练历史、采样记录、编辑预算及候选接受情况 |
+| `summary.json` | 最终实验结果及 Token 统计 |
+| `phase_token_usage.json` | 分阶段 Token 消耗（适用时） |
+| `selection_eval_baseline/results.jsonl` | 初始 Skill 的验证结果 |
+| `steps/step_*/rollout/` | 训练执行轨迹 |
+| `steps/step_*/selection_eval/` | 候选 Skill 的逐题验证结果 |
+| `steps/step_*/merged_patch.json` | 合并后的编辑建议 |
+| `steps/step_*/ranked_edits.json` | 排序及筛选后的编辑建议 |
+| `steps/step_*/edit_apply_report.json` | 编辑实际执行情况 |
+| `skills/`、`best_skill.md` | 历史 Skill 快照及最佳 Skill |
+| `test_eval/results.jsonl` | 最佳 Skill 的逐题测试结果 |
+| `traces/target.jsonl` | 答题模型完整调用记录 |
+| `traces/optimizer.jsonl` | 优化器完整调用记录 |
+| `resume.json` | 断点恢复来源及历史用量 |
+| `run.log` | 运行日志、异常及重试记录 |
+
+两轮备份共保存 194 个开启双端 Trace 的实验目录，包含 1,854,309 条 Target 调用和 95,532 条 Optimizer 调用，共约 49.22 GiB。早期未开启 Trace 的实验仍保留其原有实验产物。
+
+### 3. 完整性校验
+
+在 Mac 上执行：
+
+```bash
+cd ~/Downloads
+
+shasum -a 256 -c skillopt-csv-first-20261223-6c9e227.tar.zst.sha256
+shasum -a 256 -c skillopt-csv-second-20261227-79bf5c3.tar.zst.sha256
+```
+
+两个文件均返回 `OK` 表示整包校验通过。
+
+两轮备份均已完成整包 SHA-256 校验及包内全部实验文件的逐文件 SHA-256 校验。
+
+### 4. 无需完整解压即可进行数据分析
+
+**优先采用流式读取。** 两个压缩包完整解压预计需要超过 113 GiB 磁盘空间。仅进行数据统计、验证回放或 Trace 提取时，可以在内存中实时解压并读取指定文件，无需将整个压缩包展开到磁盘。
+
+Mac 需要安装 `zstd`，并使用系统自带的 `tar` 和 Python 3。
+
+```bash
+brew install zstd
+```
+
+设置两个压缩包的路径：
+
+```bash
+BACKUP1="$HOME/Downloads/skillopt-csv-first-20261223-6c9e227.tar.zst"
+BACKUP2="$HOME/Downloads/skillopt-csv-second-20261227-79bf5c3.tar.zst"
+
+set -o pipefail
+```
+
+**查询实验所在的压缩包。**
+
+```bash
+zstd -dc "$BACKUP1" | tar -xOf - manifest/directories.csv
+zstd -dc "$BACKUP2" | tar -xOf - manifest/directories.csv
+```
+
+也可以根据实验名称筛选：
+
+```bash
+zstd -dc "$BACKUP2" | tar -xOf - manifest/directories.csv \
+    | grep 'skillcome_bird'
+```
+
+`experiments.csv` 中的 `result_dir` 去掉 `/mnt/sdd3/xuancheng/` 前缀，即为压缩包中的实验相对路径。优先使用完整路径匹配，避免混淆不同种子、策略和重跑版本。
+
+**示例：重新计算 SkillCome + GLM + BIRD Original 的 Test EA。**
+
+```bash
+RUN="bird-original-runs/skillcome_bird_z-ai-glm-5.3-flash_apicz_w24_seed42_sql300_trace_20261224_111514_full_resume38_parallel"
+
+zstd -dc "$BACKUP2" \
+    | tar -xOf - "$RUN/test_eval/results.jsonl" \
+    | python3 -c '
+import json, sys
+
+n = correct = 0
+for line in sys.stdin:
+    row = json.loads(line)
+    n += 1
+    correct += row["hard"]
+
+assert n == 500, f"Expected 500 rows, got {n}"
+print(f"Test EA = {correct / n:.2%} ({correct:g}/{n})")
+'
+```
+
+预期输出：
+
+```text
+Test EA = 66.60% (333/500)
+```
+
+**示例：读取训练历史，统计编辑预算触发率。**
+
+```bash
+zstd -dc "$BACKUP2" \
+    | tar -xOf - "$RUN/history.json" \
+    | python3 -c '
+import json, sys
+
+history = json.load(sys.stdin)
+triggered = sum(
+    (step.get("n_edits_merged") or 0)
+    > (step.get("edit_budget") or 0)
+    for step in history
+)
+
+print("Steps:", len(history))
+print("Triggered:", triggered)
+print(f"Trigger rate: {triggered / len(history):.2%}")
+'
+```
+
+**示例：仅提取指定实验的完整 Trace。**
+
+```bash
+mkdir -p "$HOME/Downloads/trace-export"
+
+zstd -dc "$BACKUP2" | tar -xf - \
+    -C "$HOME/Downloads/trace-export" \
+    "$RUN/traces/target.jsonl" \
+    "$RUN/traces/optimizer.jsonl"
+```
+
+对于需要批量分析多个实验的情况，建议使用 Python 的 `tarfile` 流式模式，每个压缩包只扫描一次，避免反复从头解压。
+
+```python
+import json
+import subprocess
+import tarfile
+from pathlib import Path
+
+archives = sorted(
+    (Path.home() / "Downloads").glob("skillopt-csv-*.tar.zst")
+)
+
+for archive in archives:
+    with subprocess.Popen(
+        ["zstd", "-dc", str(archive)],
+        stdout=subprocess.PIPE,
+    ) as proc:
+        with tarfile.open(fileobj=proc.stdout, mode="r|") as tar:
+            for member in tar:
+                tar.members.clear()
+
+                if not member.isfile():
+                    continue
+
+                if not member.name.endswith("/history.json"):
+                    continue
+
+                with tar.extractfile(member) as f:
+                    history = json.load(f)
+
+                if isinstance(history, list):
+                    print(member.name, len(history))
+
+        proc.stdout.read()
+
+        if proc.wait() != 0:
+            raise RuntimeError(f"Failed to read {archive}")
+```
+
+根据分析需求，将 `history.json` 替换为 `summary.json`、逐题验证结果或其他目标文件。对于大型 Trace JSONL 文件，应逐行读取，避免一次性载入内存。
+
+### 5. 论文数据分析注意事项
+
+- 以 `experiments.csv` 中的 `baseline`、`model`、`benchmark`、`seed`、`repeat`、`strategy` 和 `result_dir` 定位实验，论文统计仅纳入符合对应实验条件的已完成结果。
+- ESV 离线回放使用原版实验的完整逐题验证结果，并结合固定验证集顺序和初始验证历史。已提前终止的部分验证记录无法用于恢复未执行题目的真实回答。
+- OHEM 与配对随机采样分析使用 `history.json` 中的 `training_sampling` 记录，反馈统计采用第 2–4 轮。
+- 编辑预算分析使用 `n_edits_merged`、`n_edits_ranked`、`edit_apply_summary` 和 `edit_budget`。
+- 标准差沿用论文的总体标准差口径（`ddof=0`）。
+- Token 统计遵循各方法的 `token_scope` 和 `notes`，避免重复计入 Test、废弃训练步及断点恢复前已经累计的用量。
+- **断点恢复实验的完整 Trace 可能分布在两个压缩包中。** 必须沿 `resume.json` 中的 `source` 递归追溯历史实验目录，不能仅提取最后一次运行的 Trace。
+- 向外部提供 Trace 前，应核实数据授权范围并检查敏感信息。
+
+### 6. 新服务器完整恢复
+
+建议预留至少 150 GiB 可用空间，使用独立空目录进行恢复。以下命令适用于安装了 GNU tar 和 zstd 的 Linux 服务器。
+
+```bash
+BACKUP_DIR="/path/to/backups"
+RESTORE_DIR="/path/to/empty/restore"
+
+BACKUP1="$BACKUP_DIR/skillopt-csv-first-20261223-6c9e227.tar.zst"
+BACKUP2="$BACKUP_DIR/skillopt-csv-second-20261227-79bf5c3.tar.zst"
+
+mkdir -p "$RESTORE_DIR"
+cd "$RESTORE_DIR" || exit 1
+
+# 第一轮
+tar --zstd -xf "$BACKUP1"
+sha256sum -c --quiet manifest/files.sha256 || exit 1
+
+# 保留第一轮校验清单
+mv manifest manifest-first
+
+# 第二轮增量
+tar --zstd -xf "$BACKUP2"
+sha256sum -c --quiet manifest/files.sha256 || exit 1
+```
+
+两轮备份均包含 `manifest/`，因此必须先保留第一轮清单，再解压第二轮。
+
+若新服务器的挂载路径发生变化，读取 `experiments.csv` 和 `resume.json` 中的绝对路径时，应将原 `/mnt/sdd3/xuancheng/` 前缀映射到新的恢复根目录。
