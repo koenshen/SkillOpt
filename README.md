@@ -223,17 +223,28 @@ export LLM_TRACE_DIR="$RESULT_DIR/traces"  # 若不开 Trace 则 unset LLM_TRACE
 - 恢复会重建采样器、双重记忆、编辑预算和验证历史。新旧 Trace 分段保存，按 `resume.json` 的 `source` 和 `first_redone_step` 追溯。旧实验没有累计快照时，须保留原始 Trace 和文件时间戳，迟到回执可能造成边界误差。续跑后保留 `resume_usage/`，供再次恢复。
 - **论文统计**读取新目录 `phase_token_usage.json` 的 `train_dev`，已包含保留步骤的消耗，请勿再加旧目录。`summary.json` 的 `token_summary` 包含有效历史和本次调用，`segment_token_summary` 与耗时只覆盖本次进程。
 
-#### SkillCome 跨渠道恢复至 SiliconFlow（可选）
+#### SkillCome 跨渠道断点续跑（可选）
 
-仅在从 `z-ai/glm-5.3-flash` 迁移到 SiliconFlow 的 `zai-org/GLM-5.3-Flash` 时开启。先确认旧进程已停止，按 [SkillCome README](https://github.com/koenshen/SkillCome/blob/main/README.md) 第 3 节在当前 Bash 终端定义 `run_skillcome`。以下以 TriviaQA Original、seed 44 为例。第 129 步首次受额度影响，因此只保留前 128 步，从第 129 步重新采样，完成第 160 步后自动评测 Test。
+先确认原进程已停止，再按 [SkillCome README](https://github.com/koenshen/SkillCome/blob/main/README.md) 第 3 节在当前 Bash 终端重新定义 `run_skillcome`。以下示例要求答题端和优化器原先都使用 `z-ai/glm-5.3-flash`。将 `SKILLCOME_RESUME_FROM` 替换为该组旧结果目录，`SKILLCOME_RESUME_STEP` 填首次受影响、需要重新采样的步号。
 
-将旧结果目录替换为实际路径。示例将答题和反思并发从 2 调到 24，启用并行采样和完整 Trace。括号内的设置仅对本次启动生效。
+用 `SKILLCOME_RESUME_CHANNEL` 选择一个目标渠道。若当前终端设置过旧开关，先执行 `unset SKILLCOME_RESUME_SILICONFLOW`。普通续跑或从迁移后的新目录继续同渠道续跑时，执行 `unset SKILLCOME_RESUME_CHANNEL`，不要赋空值。
+
+| 目标渠道 | `SKILLCOME_RESUME_CHANNEL` | 答题和优化器的新模型 ID | 答题和反思并发 |
+|---|---|---|---|
+| 硅基流动 | `siliconflow` | `zai-org/GLM-5.3-Flash` | 可调整为正整数 |
+| 超算互联网 | `scnet` | `GLM-5.3-Flash-Event` | 两项均须与原配置一致 |
+
+两个角色必须同时切换到对应模型和端点。数据路径、种子、采样策略、Dev 早停检查批量、编辑预算、超时和 token 上限等沿用原配置。下列示例均启用并行采样和完整 Trace，括号内的设置仅对本次启动生效。
+
+##### 硅基流动（SiliconFlow）
+
+以 TriviaQA Original、seed 44 为例，保留前 128 步，从第 129 步重新采样，答题和反思并发从 2 调至 24。完成第 160 步后自动评测 Test。
 
 ```bash
 (
   export SKILLCOME_RESUME_FROM="/absolute/path/to/previous_run"
   export SKILLCOME_RESUME_STEP=129
-  export SKILLCOME_RESUME_SILICONFLOW=1
+  export SKILLCOME_RESUME_CHANNEL=siliconflow
   export SKILLCOME_RESUME_SOURCE_CHANNEL=apicz
   export OPENAI_COMPATIBLE_BASE_URL="https://api.siliconflow.cn/v1"
   export OPENAI_COMPATIBLE_MODEL="zai-org/GLM-5.3-Flash"
@@ -249,9 +260,47 @@ export LLM_TRACE_DIR="$RESULT_DIR/traces"  # 若不开 Trace 则 unset LLM_TRACE
 )
 ```
 
-- `SKILLCOME_RESUME_SILICONFLOW=1` 要求答题端与优化器同时切换到上述模型和端点，仅额外放宽两个模型标识和两项并发的校验。数据、种子、采样、编辑预算、超时和 token 上限等保持不变。
-- `SKILLCOME_RESUME_SOURCE_CHANNEL=apicz` 可选，仅声明旧渠道。新目录的 `resume.json` 在 `siliconflow_migration` 中记录该声明、新端点和迁移前后的模型与并发，不记录密钥。
-- 旧目录保留，Trace 分段保存，历史用量按上节口径累计。渠道和并发变化可能影响输出及耗时。后续若从新目录沿用 SiliconFlow 的模型和并发继续恢复，使用上节的普通恢复方式，关闭迁移开关。
+##### 超算互联网（SCNet）
+
+使用支持 `GLM-5.3-Flash-Event` 且允许批量 API 调用的量包。以下示例对应 BIRD Original、seed 44，保留前 3 步，从第 4 步重新采样。示例采用 `/data` 目录布局，答题和反思并发均为 24，BIRD 的 SQL 超时由启动函数设为 300 秒。
+
+```bash
+(
+  export SKILLCOME_RESUME_FROM="/absolute/path/to/previous_run"
+  export SKILLCOME_RESUME_STEP=4
+  export SKILLCOME_RESUME_CHANNEL=scnet
+  export SKILLCOME_RESUME_SOURCE_CHANNEL=apicz
+  export OPENAI_COMPATIBLE_BASE_URL="https://api.scnet.cn/api/llm/v1"
+  export OPENAI_COMPATIBLE_MODEL="GLM-5.3-Flash-Event"
+  read -rsp 'SCNet API key: ' OPENAI_COMPATIBLE_API_KEY || exit 1
+  echo
+  export OPENAI_COMPATIBLE_API_KEY
+  export OPTIMIZER_OPENAI_COMPATIBLE_MAX_TOKENS=131072
+  export TARGET_OPENAI_COMPATIBLE_MAX_TOKENS=131072
+  export SKILLCOME_CODE_ROOT=/data/github
+  export SKILLCOME_SPLIT_DIR=/data/datasets/bird_split
+  export SKILLCOME_BIRD_DB_ROOT=/data/datasets/bird/dev_databases
+  export SKILLCOME_RUNS_ROOT=/data/experiments/bird
+  export SKILLCOME_DEV_BATCH=4
+  export SKILLOPT_WORKERS=24
+  export SKILLCOME_PARALLEL_ROLLOUT=1
+  TRACE=1
+  run_skillcome bird full 44
+)
+```
+
+对照 [experiments.csv 的历史记录](https://github.com/koenshen/SkillOpt/blob/5ddb5f2c8a714a24b91768ff656e3ff0b27b5139/experiments.csv#L156-L158) 中 2026-12-27 停止的三组 SkillCome GLM BIRD 实验，每次选一行，将该组的 `result_dir` 填入 `SKILLCOME_RESUME_FROM`，并同步替换下列三项。`SKILLCOME_DEV_BATCH` 对应旧 `config.json` 的 `selection_early_stop_batch`，与训练批量和推理并发分别设置。
+
+| seed 44 实验 | `SKILLCOME_RESUME_STEP` | `SKILLCOME_DEV_BATCH` | 启动命令 |
+|---|---:|---:|---|
+| Original | 4 | 4（关闭 Dev 早停） | `run_skillcome bird full 44` |
+| RTS 25% | 4 | 24 | `run_skillcome bird rts025 44` |
+| RTS 50% | 2 | 24 | `run_skillcome bird rts050 44` |
+
+##### 核对跨渠道恢复记录
+
+- 在新目录的 `resume.json` 中核对 `source`、`first_redone_step` 和 `retained_steps`。对应的 `siliconflow_migration` 或 `scnet_migration` 会记录迁移前后的模型、并发和目标端点，不记录密钥。`SKILLCOME_RESUME_SOURCE_CHANNEL=apicz` 可选，仅用于声明原渠道。
+- 保留旧目录、Trace 和原始时间戳。新 Trace 分段保存，历史用量按上节口径累计。渠道和并发变化可能影响输出、延迟及超时率。
 
 #### SkillCome 首轮完成后并行采样（可选）
 
@@ -266,7 +315,7 @@ export LLM_TRACE_DIR="$RESULT_DIR/traces"  # 若不开 Trace 则 unset LLM_TRACE
 
 - 每个训练步先完成第 1 轮采样，再并行执行后 7 轮。各轮共用 `SKILLOPT_WORKERS` 指定的答题并发上限，设为 24 时合计最多同时执行 24 个答题任务。
 - 结果按轮次编号汇总，补采规则不变。同轮内仍按返回顺序记录，实际延迟和超时可能影响失败摘要、后续反思输入和 token 消耗。
-- 并行采样可与上述两种恢复方式组合。普通恢复沿用原并发，跨渠道恢复可调整并发。未设置开关或设为 `0` 时沿用串行流程。
+- 并行采样可与普通恢复和跨渠道恢复组合。普通恢复及 SCNet 迁移须保持原并发，SiliconFlow 迁移可调整并发。未设置 `SKILLCOME_PARALLEL_ROLLOUT` 或设为 `0` 时沿用串行流程。
 
 #### Benchmark 特殊设置
 
