@@ -528,6 +528,25 @@ for archive in archives:
 - **断点恢复实验的完整 Trace 可能分布在两个压缩包中。** 必须沿 `resume.json` 中的 `source` 递归追溯历史实验目录，不能仅提取最后一次运行的 Trace。
 - 向外部提供 Trace 前，应核实数据授权范围并检查敏感信息。
 
+#### 5.1 从两轮备份复现 Table 1
+
+在 SkillOpt 仓库根目录执行以下命令。需要 Python 3 和 `zstd`。脚本默认在 `~/Downloads` 查找第 1 节列出的两个压缩包，各顺序读取一次，不解压到磁盘，也不调用模型。
+
+```bash
+python3 scripts/reproduce_table1.py
+```
+
+迁移后可指定备份目录，并将输出保存为 CSV。若后续台账替换了原实验路径，可用 `--experiments` 指定 `79bf5c3` 版本的 `experiments.csv`。
+
+```bash
+python3 scripts/reproduce_table1.py --backup-dir /path/to/backups > table1.csv
+```
+
+- 脚本按 `experiments.csv` 定位 SkillOpt Original 的 11 次训练。SearchQA 和 TriviaQA 各用 DeepSeek 和 GLM，训练种子为 42、43、44，其中 GLM + TriviaQA 仅用 42、44。
+- 按 `data/{searchqa,triviaqa}_id_split/val/items.json` 的题目顺序还原每份 200 题的答卷。跳过未生成编辑建议和复用验证缓存的步骤，共回放 1,014 个候选，每 4 题检查一次提前停止条件，并与完整验证决策核对。
+- Random 与 Ever-Wrong First 使用上文的种子公式，每轮随机化在同一次训练的候选间连续使用同一随机数生成器。Ever-Wrong First 先打乱，再优先排列曾答错或尚无有效记录的题目。仅已评估且有效的回答更新其历史，超时、调用失败及空回答不计为历史错误。Hard First 按已评估题目的历史平均得分升序排列，同分保留原顺序。
+- 先计算每次训练中每个候选平均需要验证的题数，再对同一配置的训练种子等权平均，最后对四个配置等权平均。仅在输出时保留一位小数。
+
 ### 6. 新服务器完整恢复
 
 建议预留至少 150 GiB 可用空间，使用独立空目录进行恢复。以下命令适用于安装了 GNU tar 和 zstd 的 Linux 服务器。
