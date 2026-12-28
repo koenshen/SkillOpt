@@ -193,6 +193,7 @@ export LLM_TRACE_DIR="$RESULT_DIR/traces"  # 若不开 Trace 则 unset LLM_TRACE
 沿用原来单组训练的命令，将 `env.out_root` 指向 `"$RESULT_DIR"`。输出目录必须与旧目录分开且为空，允许启动器预先写入 `run.log` 和 `commit.txt`。保持模型、数据集、种子、采样、并发、超时及 token 上限等设置一致。请勿把这两个恢复变量用于批量启动。普通运行前执行 `unset SKILLOPT_RESUME_FROM SKILLOPT_RESUME_STEP`。
 
 - 支持 SearchQA 系列（含 TriviaQA）和 BIRD 的常规 patch 更新、固定学习率控制（含 cosine 调度）、ESV 和训练采样。暂不支持训练级早停、Skill-aware 反思及带验证门控的慢更新。
+- 跨服务器恢复标准 TriviaQA 实验时，可将 `env.split_dir` 改为新机器的 `triviaqa_split` 路径，无需额外开关。新旧目录都须名为 `triviaqa_split`，且新目录下 train、val、test 实际加载的 `items.json` 必须全部通过[仓库清单](data/triviaqa_id_split/split_manifest.json)的 SHA-256 校验。程序不读取旧数据目录，请确认原实验使用了该标准划分。
 - 恢复时核对配置、Skill 快照和历史记录，遇到缺失或不一致会报错。若上一轮的慢更新或 Meta Skill 未完整写入，请从上一轮最后一个训练步重新计算。程序不会自动判断哪一步受到了渠道故障影响。
 - 旧目录保持只读。新目录仅复制恢复所需的历史文件，不复用重做步骤的答卷。
 

@@ -1,10 +1,11 @@
 """Network-free regression tests for an explicit rollback into a new run."""
+import hashlib
 import json
 from pathlib import Path
 
 import pytest
 
-from skillopt.engine import trainer
+from skillopt.engine import resume, trainer
 from skillopt.engine.resume import Rollback, step_tokens
 from skillopt.model.common import TokenTracker
 from tests.test_train_early_stop import _FakeAdapter, _run
@@ -95,6 +96,51 @@ def test_refuse_unsafe_or_incomplete_restore(tmp_path, monkeypatch):
     (dst / "steps").mkdir()
     with pytest.raises(ValueError, match="fresh"):
         Rollback.from_env(dst)
+
+
+@pytest.fixture
+def triviaqa_split(tmp_path, monkeypatch):
+    root = tmp_path / "triviaqa_split"
+    hashes = {}
+    for split in ("train", "val", "test"):
+        path = root / split / "items.json"
+        path.parent.mkdir(parents=True)
+        data = json.dumps([{"id": split}]).encode()
+        path.write_bytes(data)
+        hashes[split] = hashlib.sha256(data).hexdigest()
+    manifest = tmp_path / "split_manifest.json"
+    manifest.write_text(json.dumps({"materialized_sha256": hashes}))
+    monkeypatch.setattr(resume, "_TRIVIAQA_MANIFEST", manifest)
+    return root
+
+
+def test_resume_relocated_triviaqa(tmp_path, monkeypatch, triviaqa_split):
+    src = tmp_path / "old"
+    run(src, monkeypatch, split_mode="split_dir", split_dir="/old/data/triviaqa_split")
+    enable(monkeypatch, src, 4)
+    opts = dict(split_mode="split_dir", split_dir=str(triviaqa_split))
+    with pytest.raises(ValueError, match="seed"):
+        run(tmp_path / "wrong_seed", monkeypatch, seed=42, **opts)
+    _, summary, _ = run(tmp_path / "new", monkeypatch, **opts)
+    assert summary["resume"]["retained_steps"] == 3
+
+
+@pytest.mark.parametrize("split", ["train", "val", "test"])
+def test_refuse_changed_triviaqa_split(tmp_path, triviaqa_split, split):
+    old = dict(env="searchqa", split_mode="split_dir", split_dir="/old/data/triviaqa_split")
+    (tmp_path / "config.json").write_text(json.dumps(old))
+    (triviaqa_split / split / "items.json").write_text("[]")
+    with pytest.raises(ValueError, match="configuration mismatch.*split_dir"):
+        Rollback(tmp_path, tmp_path / "out", 4).prepare(dict(old, split_dir=str(triviaqa_split)), "", [])
+
+
+def test_triviaqa_relocation_scope(triviaqa_split):
+    old = dict(env="searchqa", split_mode="split_dir", split_dir="/old/data/triviaqa_split")
+    cfg = dict(old, split_dir=str(triviaqa_split))
+    assert not resume._verified_triviaqa_relocation(dict(old, split_dir="/old/searchqa_split"), cfg)
+    assert not resume._verified_triviaqa_relocation(dict(old, env="bird"), dict(cfg, env="bird"))
+    (triviaqa_split / "train/first.json").write_text("[]")
+    assert not resume._verified_triviaqa_relocation(old, cfg)
 
 
 def test_sampled_prefix_uses_late_receipt_once(tmp_path, monkeypatch):

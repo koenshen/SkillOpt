@@ -1,6 +1,8 @@
 """Explicit step rollback into a fresh directory. Never mutate the source run."""
 from __future__ import annotations
 
+import glob
+import hashlib
 import json
 import os
 import shutil
@@ -11,6 +13,8 @@ from skillopt.model.openai_compatible_backend import read_step_usage
 from skillopt.optimizer.slow_update import inject_empty_slow_update_field, replace_slow_update_field
 from skillopt.utils import compute_score, skill_hash
 
+_TRIVIAQA_MANIFEST = Path(__file__).resolve().parents[2] / "data/triviaqa_id_split/split_manifest.json"
+
 
 def _read(path: Path) -> dict | list:
     return json.loads(path.read_text(encoding="utf-8"))
@@ -19,6 +23,25 @@ def _read(path: Path) -> dict | list:
 def _require(ok: bool, message: str) -> None:
     if not ok:
         raise ValueError(f"Cannot resume: {message}")
+
+
+def _verified_triviaqa_relocation(old: dict, cfg: dict) -> bool:
+    if cfg.get("env") != "searchqa" or cfg.get("split_mode") != "split_dir":
+        return False
+    if any(Path(c.get("split_dir") or "").name != "triviaqa_split" for c in (old, cfg)):
+        return False
+    try:
+        hashes = _read(_TRIVIAQA_MANIFEST)["materialized_sha256"]
+        for split in ("train", "val", "test"):
+            path = Path(cfg["split_dir"]) / split / "items.json"
+            # SplitDataLoader reads the first JSON file in sorted order.
+            if min(glob.glob(str(path.parent / "*.json")), default=None) != str(path):
+                return False
+            if hashlib.sha256(path.read_bytes()).hexdigest() != hashes[split]:
+                return False
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    return True
 
 
 def step_tokens(history: list[dict]) -> dict[str, int]:
@@ -68,6 +91,8 @@ class Rollback:
         old = _read(src / "config.json")
         changed = sorted(k for k in old.keys() | cfg.keys()
                          if k != "out_root" and not k.endswith("api_key") and old.get(k) != cfg.get(k))
+        if changed == ["split_dir"] and _verified_triviaqa_relocation(old, cfg):
+            changed = []
         _require(not changed, f"configuration mismatch: {changed}")
         _require(cfg["env"] in {"searchqa", "bird"} and cfg["skill_update_mode"] == "patch"
                  and cfg["lr_control_mode"] == "fixed" and not cfg.get("use_skill_aware_reflection")
