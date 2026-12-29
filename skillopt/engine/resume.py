@@ -9,11 +9,22 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
+from skillopt.model import openai_compatible_backend
 from skillopt.model.openai_compatible_backend import read_step_usage
 from skillopt.optimizer.slow_update import inject_empty_slow_update_field, replace_slow_update_field
 from skillopt.utils import compute_score, skill_hash
 
 _TRIVIAQA_MANIFEST = Path(__file__).resolve().parents[2] / "data/triviaqa_id_split/split_manifest.json"
+_GLM_DESTINATIONS = {
+    "apicz": ("z-ai/glm-5.3-flash", "https://apicz.boyuerichdata.com/v1"),
+    "scnet": ("GLM-5.3-Flash-Event", "https://api.scnet.cn/api/llm/v1"),
+    "siliconflow": ("zai-org/GLM-5.3-Flash", "https://api.siliconflow.cn/v1"),
+}
+_DEEPSEEK_DESTINATIONS = {
+    "sensetime": ("deepseek-v4.1-flash-1017", "https://token.sensetime.com/api/v1"),
+    "apicz": ("deepseek-v4.1-flash-1017", "https://apicz.boyuerichdata.com/v1"),
+    "scnet": ("DeepSeek-V4.1-Flash-1017-Event", "https://api.scnet.cn/api/llm/v1"),
+}
 
 
 def _read(path: Path) -> dict | list:
@@ -23,6 +34,40 @@ def _read(path: Path) -> dict | list:
 def _require(ok: bool, message: str) -> None:
     if not ok:
         raise ValueError(f"Cannot resume: {message}")
+
+
+def _channel_migration(old: dict, cfg: dict, channel: str) -> dict:
+    """Check both resolved clients. Old runs may have no persisted source URL."""
+    source = old.get("target_model")
+    # APICZ and SenseTime share a model ID, so either may be the old endpoint.
+    sources = {name for name, (model, _) in _DEEPSEEK_DESTINATIONS.items() if model == source}
+    if sources:
+        _require(channel in _DEEPSEEK_DESTINATIONS and bool(sources - {channel}),
+                 f"unsupported DeepSeek migration to {channel}")
+        target, endpoint = _DEEPSEEK_DESTINATIONS[channel]
+    else:
+        _require(channel in _GLM_DESTINATIONS, f"unsupported GLM migration to {channel}")
+        source = _GLM_DESTINATIONS["scnet" if channel == "apicz" else "apicz"][0]
+        target, endpoint = _GLM_DESTINATIONS[channel]
+
+    for role in ("target", "optimizer"):
+        field = f"{role}_model"
+        _require(old.get(field) == source and cfg.get(field) == target,
+                 f"unsupported {channel} migration for {field}")
+        client = openai_compatible_backend._config_for(role)
+        _require(cfg.get(f"{role}_backend") == "openai_compatible"
+                 and client.base_url.rstrip("/") == endpoint and client.deployment == target,
+                 f"unexpected {channel} endpoint or deployment for {role}")
+    for name in ("workers", "analyst_workers"):
+        _require(all(type(c.get(name)) is int and c[name] > 0 for c in (old, cfg)),
+                 f"{name} must be a positive integer")
+
+    fields = ("target_model", "optimizer_model", "workers", "analyst_workers")
+    return {
+        "source": {k: old[k] for k in fields},
+        "destination": {k: cfg[k] for k in fields},
+        "destination_endpoint": endpoint,
+    }
 
 
 def _verified_triviaqa_relocation(old: dict, cfg: dict) -> bool:
@@ -67,6 +112,7 @@ class Rollback:
     source: Path
     target: Path
     step: int
+    channel: str | None = None
 
     @classmethod
     def from_env(cls, out_root: str | Path) -> Rollback:
@@ -74,6 +120,9 @@ class Rollback:
         step = os.environ.get("SKILLOPT_RESUME_STEP", "").strip()
         _require(bool(source) and step.isdecimal() and int(step) > 0,
                  "set SKILLOPT_RESUME_FROM and SKILLOPT_RESUME_STEP (first step to redo)")
+        channel = os.environ.get("SKILLOPT_RESUME_CHANNEL")
+        _require(channel is None or channel in _GLM_DESTINATIONS or channel in _DEEPSEEK_DESTINATIONS,
+                 "SKILLOPT_RESUME_CHANNEL must be scnet, sensetime, apicz or siliconflow")
         src, dst = Path(source).expanduser().resolve(strict=True), Path(out_root).resolve()
         _require(src != dst and src not in dst.parents and dst not in src.parents,
                  "source and output directories must be separate")
@@ -83,14 +132,21 @@ class Rollback:
         trace = os.environ.get("LLM_TRACE_DIR")
         if trace:
             _require(Path(trace).resolve() == dst / "traces", "point LLM_TRACE_DIR at the new output/traces")
-        return cls(src, dst, int(step))
+        return cls(src, dst, int(step), channel)
 
     def prepare(self, cfg: dict, initial: str, dev_items: list[dict]):
         """Validate the whole prefix before publishing any checkpoint files."""
         src, dst = self.source, self.target
         old = _read(src / "config.json")
+        allowed = {"out_root"}
+        migration = None
+        if self.channel is not None:
+            migration = _channel_migration(old, cfg, self.channel)
+            allowed.update(("target_model", "optimizer_model"))
+            if self.channel == "siliconflow":
+                allowed.update(("workers", "analyst_workers"))
         changed = sorted(k for k in old.keys() | cfg.keys()
-                         if k != "out_root" and not k.endswith("api_key") and old.get(k) != cfg.get(k))
+                         if k not in allowed and not k.endswith("api_key") and old.get(k) != cfg.get(k))
         if changed == ["split_dir"] and _verified_triviaqa_relocation(old, cfg):
             changed = []
         _require(not changed, f"configuration mismatch: {changed}")
@@ -201,6 +257,8 @@ class Rollback:
         info = {"source": str(src), "first_redone_step": self.step,
                 "retained_steps": keep, "scheduler_steps": updates,
                 "retained_step_tokens": step_tokens(history)}
+        if migration is not None:
+            info[f"{self.channel}_migration"] = migration
         last = history[-1] if history else {"current_score": initial_score, "best_score": initial_score}
         state = dict(last_completed_step=keep, current_origin=origin, best_origin=best_origin,
                      current_score=last["current_score"], best_score=last["best_score"], best_step=best_step)

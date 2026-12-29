@@ -7,8 +7,9 @@ import pytest
 
 from skillopt.engine import resume, trainer
 from skillopt.engine.resume import Rollback, step_tokens
+from skillopt.model import openai_compatible_backend as backend
 from skillopt.model.common import TokenTracker
-from tests.test_train_early_stop import _FakeAdapter, _run
+from tests.test_train_early_stop import N_ITEMS, _FakeAdapter, _run
 
 
 class Probe(_FakeAdapter):
@@ -44,6 +45,116 @@ def run(root, patch, **options):
 def enable(patch, source, step):
     patch.setenv("SKILLOPT_RESUME_FROM", str(source))
     patch.setenv("SKILLOPT_RESUME_STEP", str(step))
+
+
+DS = "deepseek-v4.1-flash-1017"
+DS_EVENT = "DeepSeek-V4.1-Flash-1017-Event"
+GLM = "z-ai/glm-5.3-flash"
+GLM_EVENT = "GLM-5.3-Flash-Event"
+GLM_SF = "zai-org/GLM-5.3-Flash"
+SCNET = "https://api.scnet.cn/api/llm/v1"
+APICZ = "https://apicz.boyuerichdata.com/v1"
+SENSETIME = "https://token.sensetime.com/api/v1"
+SILICONFLOW = "https://api.siliconflow.cn/v1"
+
+
+def migration_setup(tmp_path, patch, source, target, channel, endpoint):
+    src = tmp_path / "old"
+    run(src, patch, target_model=source, optimizer_model=source, workers=2, analyst_workers=2,
+        num_epochs=1, train_size=6, selection_budget_multiplier=4)
+    # The offline trainer stub uses dummy backend names. Restore the actual config fields.
+    path = src / "config.json"
+    old = dict(json.loads(path.read_text()), target_backend="openai_compatible",
+               optimizer_backend="openai_compatible")
+    path.write_text(json.dumps(old))
+    enable(patch, src, 2)
+    patch.setenv("SKILLOPT_RESUME_CHANNEL", channel)
+    for role in ("TARGET", "OPTIMIZER"):
+        client = backend._initial_config(role.lower())
+        client.base_url, client.deployment, client.api_key = endpoint + "/", target, "test-secret"
+        patch.setattr(backend, f"{role}_CONFIG", client)
+    return dict(old, target_model=target, optimizer_model=target, out_root=str(tmp_path / "new"))
+
+
+@pytest.mark.parametrize("source,target,channel,endpoint", [
+    (DS, DS_EVENT, "scnet", SCNET),
+    (DS_EVENT, DS, "sensetime", SENSETIME),
+    (DS_EVENT, DS, "apicz", APICZ),
+    (DS, DS, "sensetime", SENSETIME),
+    (DS, DS, "apicz", APICZ),
+    (GLM, GLM_EVENT, "scnet", SCNET),
+    (GLM_EVENT, GLM, "apicz", APICZ),
+    (GLM, GLM_SF, "siliconflow", SILICONFLOW),
+])
+def test_channel_resume(tmp_path, monkeypatch, source, target, channel, endpoint):
+    cfg = migration_setup(tmp_path, monkeypatch, source, target, channel, endpoint)
+    if channel == "siliconflow":
+        cfg.update(workers=24, analyst_workers=24)
+    rollback = Rollback.from_env(cfg["out_root"])
+    dev = [{"id": f"q{i}"} for i in range(N_ITEMS)]
+    history, _, _, info = rollback.prepare(cfg, "", dev)
+    assert history == json.loads((rollback.source / "history.json").read_text())[:1]
+    assert info["first_redone_step"] == 2 and info["retained_step_tokens"] == step_tokens(history)
+    saved = (rollback.target / "resume.json").read_text()
+    assert json.loads(saved) == info and "test-secret" not in saved
+    audit = info[f"{channel}_migration"]
+    assert audit["destination_endpoint"] == endpoint
+    assert audit["source"] == dict(target_model=source, optimizer_model=source, workers=2, analyst_workers=2)
+    assert audit["destination"] == {key: cfg[key] for key in audit["source"]}
+
+
+def test_channel_never_starts_fresh(tmp_path, monkeypatch):
+    monkeypatch.setenv("SKILLOPT_RESUME_CHANNEL", "scnet")
+    with pytest.raises(ValueError, match="SKILLOPT_RESUME_FROM"):
+        run(tmp_path / "new", monkeypatch)
+    assert not (tmp_path / "new").exists()
+
+
+def test_strict_channel_resume(tmp_path, monkeypatch):
+    cfg = migration_setup(tmp_path, monkeypatch, DS, DS_EVENT, "scnet", SCNET)
+    out = tmp_path / "new"
+
+    def reject(reason, **changes):
+        with pytest.raises(ValueError, match=reason):
+            Rollback.from_env(out).prepare({**cfg, **changes}, "", [])
+        assert not out.exists()
+
+    with monkeypatch.context() as patch:
+        patch.delenv("SKILLOPT_RESUME_CHANNEL")
+        reject("configuration mismatch")
+    for channel in ("", "invalid", "scnet,apicz"):
+        with monkeypatch.context() as patch:
+            patch.setenv("SKILLOPT_RESUME_CHANNEL", channel)
+            reject("SKILLOPT_RESUME_CHANNEL")
+    with monkeypatch.context() as patch:
+        patch.setenv("SKILLOPT_RESUME_CHANNEL", "siliconflow")
+        reject("unsupported DeepSeek", target_model=GLM_SF, optimizer_model=GLM_SF)
+    reject("target_model", target_model=GLM_EVENT, optimizer_model=GLM_EVENT)
+    reject("optimizer_model", optimizer_model=DS)
+    for key in ("seed", "selection_budget_multiplier", "selection_early_stop_batch", "workers",
+                "analyst_workers", "sql_timeout", "max_completion_tokens"):
+        reject(key, **{key: 99})
+    for role in ("target", "optimizer"):
+        reject("endpoint or deployment", **{f"{role}_backend": "openai_chat"})
+        for attr, bad in (("base_url", APICZ), ("deployment", DS)):
+            with monkeypatch.context() as patch:
+                patch.setattr(backend._config_for(role), attr, bad)
+                reject(f"endpoint or deployment for {role}")
+    with monkeypatch.context() as patch:
+        old = json.loads((tmp_path / "old/config.json").read_text())
+        patch.setattr(resume, "_read", lambda path: dict(old, optimizer_model=GLM))
+        reject("optimizer_model")
+        patch.setattr(resume, "_read", lambda path: dict(old, target_model=DS_EVENT, optimizer_model=DS_EVENT))
+        reject("unsupported DeepSeek")
+
+
+def test_siliconflow_only_relaxes_positive_worker_counts(tmp_path, monkeypatch):
+    cfg = migration_setup(tmp_path, monkeypatch, GLM, GLM_SF, "siliconflow", SILICONFLOW)
+    rollback = Rollback.from_env(cfg["out_root"])
+    for bad in (dict(workers=0), dict(analyst_workers=True), dict(workers=2.5), dict(seed=99)):
+        with pytest.raises(ValueError, match=next(iter(bad))):
+            rollback.prepare({**cfg, **bad}, "", [])
+    assert not rollback.target.exists()
 
 
 @pytest.mark.parametrize("step,esv", [(1, True), (4, False), (5, True), (6, True), (14, True)])

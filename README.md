@@ -190,7 +190,7 @@ export RESULT_DIR="/absolute/path/to/new_run"
 export LLM_TRACE_DIR="$RESULT_DIR/traces"  # 若不开 Trace 则 unset LLM_TRACE_DIR
 ```
 
-沿用原来单组训练的命令，将 `env.out_root` 指向 `"$RESULT_DIR"`。输出目录必须与旧目录分开且为空，允许启动器预先写入 `run.log` 和 `commit.txt`。保持模型、数据集、种子、采样、并发、超时及 token 上限等设置一致。请勿把这两个恢复变量用于批量启动。普通运行前执行 `unset SKILLOPT_RESUME_FROM SKILLOPT_RESUME_STEP`。
+沿用原来单组训练的命令，将 `env.out_root` 指向 `"$RESULT_DIR"`。输出目录必须与旧目录分开且为空，允许启动器预先写入 `run.log` 和 `commit.txt`。同渠道续跑时执行 `unset SKILLOPT_RESUME_CHANNEL`，保持模型、数据集、种子、采样、并发、超时及 token 上限等设置一致。请勿把恢复变量用于批量启动。从头运行前执行 `unset SKILLOPT_RESUME_FROM SKILLOPT_RESUME_STEP SKILLOPT_RESUME_CHANNEL`。
 
 - 支持 SearchQA 系列（含 TriviaQA）和 BIRD 的常规 patch 更新、固定学习率控制（含 cosine 调度）、ESV 和训练采样。暂不支持训练级早停、Skill-aware 反思及带验证门控的慢更新。
 - 跨服务器恢复标准 TriviaQA 实验时，可将 `env.split_dir` 改为新机器的 `triviaqa_split` 路径，无需额外开关。新旧目录都须名为 `triviaqa_split`，且新目录下 train、val、test 实际加载的 `items.json` 必须全部通过[仓库清单](data/triviaqa_id_split/split_manifest.json)的 SHA-256 校验。程序不读取旧数据目录，请确认原实验使用了该标准划分。
@@ -202,6 +202,51 @@ export LLM_TRACE_DIR="$RESULT_DIR/traces"  # 若不开 Trace 则 unset LLM_TRACE
 - **打包交付**时，从最后一次运行的结果目录开始，按 `resume.json` 的 `source` 逐级回溯到最初的实验目录。保留所有来源目录，按运行目录名分开打包各段的 `traces/target.jsonl` 和 `traces/optimizer.jsonl`，避免同名文件互相覆盖。各段的 `first_redone_step` 标明从哪一步开始重做。
 - **论文统计**使用最后一次恢复完成后的 `summary.json` 顶层字段 `step_train_dev_tokens`。它已合并保留步骤与重跑步骤的输入、输出 token，包含步内优化和 Dev，不包含初始评估、轮末更新或 Test。有逐请求记录时会计入迟到回执。旧 Trace 可能含有被废弃步骤的请求，直接累加各段 Trace 会把这些请求也算进去。实际费用另计。
 - `token_summary` 和 `total_wall_time_s` 只描述本次进程。
+
+#### SkillOpt 跨渠道断点续跑（可选）
+
+在上述断点目录和步号之外，用 `SKILLOPT_RESUME_CHANNEL` 选择一个目标渠道。空值、未知渠道或缺少断点参数会报错。答题和优化器都须使用 `openai_compatible`，旧模型 ID 必须一致。按下表同时设置两个角色的新模型、目标地址和密钥。程序会核对实际请求配置，渠道开关不会代填这些参数。
+
+| 目标渠道 | 原模型 ID | 新模型 ID | `OPENAI_COMPATIBLE_BASE_URL` |
+|---|---|---|---|
+| `scnet` | `deepseek-v4.1-flash-1017` | `DeepSeek-V4.1-Flash-1017-Event` | `https://api.scnet.cn/api/llm/v1` |
+| `sensetime` | 超算的 Event 版或 APICZ 的同名 DeepSeek | `deepseek-v4.1-flash-1017` | `https://token.sensetime.com/api/v1` |
+| `apicz` | 超算的 Event 版或商汤的同名 DeepSeek | `deepseek-v4.1-flash-1017` | `https://apicz.boyuerichdata.com/v1` |
+| `scnet` | `z-ai/glm-5.3-flash` | `GLM-5.3-Flash-Event` | `https://api.scnet.cn/api/llm/v1` |
+| `apicz` | `GLM-5.3-Flash-Event` | `z-ai/glm-5.3-flash` | `https://apicz.boyuerichdata.com/v1` |
+| `siliconflow` | `z-ai/glm-5.3-flash` | `zai-org/GLM-5.3-Flash` | `https://api.siliconflow.cn/v1` |
+
+仅 GLM 切到硅基流动时允许将答题和反思并发调整为正整数。其余路径保持原并发。种子、采样、Dev 检查批量、编辑倍率、超时和 token 上限等仍须沿用原配置。商汤的 6 小时额度等待仅适用于商汤端点。
+
+下面以 BIRD RTS 25%、2× 编辑预算、seed 42 从商汤切到超算为例。假设原进程已停止且前 70 步有效，从第 71 步重做。请在 SkillOpt 仓库根目录执行，按实际断点替换目录、步号及原实验参数。括号将变量限制在本次启动。
+
+```bash
+(
+  export SKILLOPT_RESUME_FROM="/absolute/path/to/old_run"
+  export SKILLOPT_RESUME_STEP=71
+  export SKILLOPT_RESUME_CHANNEL=scnet
+  export OPENAI_COMPATIBLE_BASE_URL="https://api.scnet.cn/api/llm/v1"
+  export OPENAI_COMPATIBLE_MODEL="DeepSeek-V4.1-Flash-1017-Event"
+  unset OPTIMIZER_OPENAI_COMPATIBLE_{BASE_URL,MODEL,API_KEY} TARGET_OPENAI_COMPATIBLE_{BASE_URL,MODEL,API_KEY}
+  read -rsp 'SCNet API key: ' OPENAI_COMPATIBLE_API_KEY || exit 1
+  echo
+  export OPENAI_COMPATIBLE_API_KEY
+  export OPTIMIZER_OPENAI_COMPATIBLE_MAX_TOKENS=131072 TARGET_OPENAI_COMPATIBLE_MAX_TOKENS=131072
+  RESULT_DIR="/absolute/path/to/new_run"
+  export LLM_TRACE_DIR="$RESULT_DIR/traces"
+  .venv/bin/python -Bu scripts/train.py --config configs/bird/default.yaml --cfg-options \
+    model.backend=openai_compatible model.optimizer_backend=openai_compatible model.target_backend=openai_compatible \
+    "model.optimizer=$OPENAI_COMPATIBLE_MODEL" "model.target=$OPENAI_COMPATIBLE_MODEL" \
+    "env.out_root=$RESULT_DIR" env.split_dir=/data/xuancheng/datasets/bird_split \
+    env.db_root=/data/xuancheng/datasets/bird/dev_databases env.sql_timeout=300 \
+    env.workers=24 gradient.analyst_workers=24 env.max_completion_tokens=131072 \
+    train.seed=42 train.num_epochs=4 train.sampling_mode=fixed_random train.fixed_keep_ratio=0.25 \
+    optimizer.selection_budget_multiplier=2 evaluation.selection_early_stop=true \
+    evaluation.selection_early_stop_batch=24 evaluation.train_early_stop=false evaluation.eval_test=true
+)
+```
+
+核对新目录的 `resume.json`。例如 `scnet_migration` 记录新旧模型、并发和目标端点，不保存密钥。商汤与 APICZ 共用 DeepSeek 模型 ID，单凭旧配置无法确定原渠道，请在实验记录中保留来源。后续同渠道恢复时取消渠道开关。
 
 #### SkillCome 只扩大编辑选择预算（可选）
 
@@ -226,7 +271,7 @@ export LLM_TRACE_DIR="$RESULT_DIR/traces"  # 若不开 Trace 则 unset LLM_TRACE
 
 #### SkillCome 跨渠道断点续跑（可选）
 
-先确认原进程已停止，再按 [SkillCome README](https://github.com/koenshen/SkillCome/blob/main/README.md) 第 3 节在当前 Bash 终端重新定义 `run_skillcome`。以下示例要求答题端和优化器原先都使用 `z-ai/glm-5.3-flash`。将 `SKILLCOME_RESUME_FROM` 替换为该组旧结果目录，`SKILLCOME_RESUME_STEP` 填首次受影响、需要重新采样的步号。
+先确认原进程已停止，再按 [SkillCome README](https://github.com/koenshen/SkillCome/blob/main/README.md) 第 3 节在当前 Bash 终端重新定义 `run_skillcome`。SkillCome 支持上表的渠道路径，使用自己的 `SKILLCOME_RESUME_CHANNEL`。DeepSeek 的商汤、超算互联网与 APICZ 切换示例见该 README 第 5.1 节。下面两个 GLM 示例要求答题端和优化器原先都使用 `z-ai/glm-5.3-flash`。将 `SKILLCOME_RESUME_FROM` 替换为该组旧结果目录，`SKILLCOME_RESUME_STEP` 填首次受影响、需要重新采样的步号。
 
 用 `SKILLCOME_RESUME_CHANNEL` 选择一个目标渠道。若当前终端设置过旧开关，先执行 `unset SKILLCOME_RESUME_SILICONFLOW`。普通续跑或从迁移后的新目录继续同渠道续跑时，执行 `unset SKILLCOME_RESUME_CHANNEL`，不要赋空值。
 

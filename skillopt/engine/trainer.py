@@ -748,7 +748,8 @@ class ReflACTTrainer:
         adapter = self.adapter
         out_root = cfg["out_root"]
         rollback = None
-        if os.environ.get("SKILLOPT_RESUME_FROM") or os.environ.get("SKILLOPT_RESUME_STEP"):
+        if (os.environ.get("SKILLOPT_RESUME_FROM") or os.environ.get("SKILLOPT_RESUME_STEP")
+                or "SKILLOPT_RESUME_CHANNEL" in os.environ):
             from skillopt.engine.resume import Rollback, step_tokens
             rollback = Rollback.from_env(out_root)
         os.makedirs(out_root, exist_ok=True)
