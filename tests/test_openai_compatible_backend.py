@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import threading
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from httpx import Headers
 
 import skillopt.model as model
 from skillopt.model import backend_config
@@ -255,3 +258,119 @@ def test_is_rate_limited_uses_status_code() -> None:
     err.status_code = 429  # type: ignore[attr-defined]
     assert backend._is_rate_limited(err)
     assert not backend._is_rate_limited(_QUOTA_403)
+
+
+_SCNET_LIMIT = "Request Rate Reaches Maximum Limit"
+
+
+def _scnet_error(message=_SCNET_LIMIT, status=429):
+    exc = RuntimeError(f"Error code: {status} - {message} (request_id: test)")
+    exc.status_code = status
+    return exc
+
+
+@pytest.fixture
+def scnet_waits(monkeypatch):
+    waits = []
+    event = threading.Event()
+    monkeypatch.setattr(event, "wait", waits.append)
+    monkeypatch.setattr(backend, "_quota_exhausted", event)
+    monkeypatch.setattr(backend, "time", SimpleNamespace(monotonic=lambda: sum(waits), sleep=None))
+    monkeypatch.setenv("OPENAI_COMPATIBLE_RATE_LIMIT_MAX_WAIT_SECONDS", "40")
+    for config in (backend.TARGET_CONFIG, backend.OPTIMIZER_CONFIG):
+        config.base_url = "https://api.scnet.cn/api/llm/v1"
+    return waits
+
+
+@pytest.mark.parametrize("chat", [backend.chat_target, backend.chat_optimizer])
+def test_scnet_recovers_without_spending_ordinary_retries(monkeypatch, scnet_waits, chat, tmp_path):
+    nested = _scnet_error("busy")
+    nested.body = {"error": {"message": _SCNET_LIMIT}}
+    raw = _scnet_error("busy")
+    raw.body = _SCNET_LIMIT
+    recorder = _FailingThenOk([nested, raw, _scnet_error(), _scnet_error(), _scnet_error()])
+    sleeps = _patch_client(monkeypatch, recorder)
+    receipt = tmp_path / "usage.jsonl"
+    backend.set_step_usage_path(receipt)
+    text, usage = chat("system", "question", stage="test", retries=1)
+    assert text == "ok" and usage["total_tokens"] == 5
+    assert not sleeps and recorder.calls == [recorder.calls[0]] * 6
+    assert len(scnet_waits) == 5 and 15 <= scnet_waits[0] <= 30
+    assert scnet_waits[-1] > scnet_waits[0] and all(0 < delay <= 180 for delay in scnet_waits)
+    assert backend.get_token_summary()["_total"]["calls"] == 1
+    assert backend.read_step_usage(receipt) == {"test": {"calls": 1, "prompt_tokens": 2, "completion_tokens": 3}}
+
+
+def test_scnet_retry_after_only_pauses_current_item(monkeypatch, scnet_waits):
+    err = _scnet_error()
+    err.response = SimpleNamespace(headers=Headers({"Retry-After": "300"}))
+    sleeps = _patch_client(monkeypatch, _FailingThenOk([err]))
+    other = backend.RolloutTimer(180)
+    with backend.RolloutTimer(180) as timer:
+        backend.chat_target("system", "question", retries=1)
+    now = sum(scnet_waits)
+    assert now >= 300 and not sleeps
+    assert other.expired(now) and not timer.expired(now + 179) and timer.expired(now + 180)
+
+
+def test_scnet_retry_after_date_and_invalid_headers():
+    now = datetime(2026, 12, 30, 1, 0, tzinfo=timezone.utc)
+    err = _scnet_error()
+    err.response = SimpleNamespace(headers=Headers({"Retry-After": "Wed, 30 Dec 2026 01:05:00 GMT"}))
+    assert backend._scnet_delay(err, 0, now) == 300
+    for value in ("bad", "inf", "-1", "nan"):
+        err.response.headers["Retry-After"] = value
+        assert 15 <= backend._scnet_delay(err, 0, now) <= 30
+
+
+def test_scnet_retry_after_cannot_extend_deadline(monkeypatch, scnet_waits, capsys):
+    err = _scnet_error()
+    err.response = SimpleNamespace(headers=Headers({"Retry-After": "86400"}))
+    recorder = _FailingThenOk([err])
+    sleeps = _patch_client(monkeypatch, recorder)
+    with pytest.raises(backend.SenseTimeQuotaExhausted):
+        backend.chat_optimizer("system", "question", retries=1)
+    assert scnet_waits == [21600] and not sleeps and len(recorder.calls) == 1
+    assert "SCNET RATE EXHAUSTED" in capsys.readouterr().out
+
+
+def test_sensetime_quota_keeps_fixed_interval(monkeypatch, scnet_waits, capsys):
+    backend.TARGET_CONFIG.base_url = "https://token.sensetime.com/api/v1"
+    err = RuntimeError("quota")
+    err.status_code = 403
+    err.body = {"message": "已达到使用限制或余额不足", "ref_code": 400001}
+    sleeps = _patch_client(monkeypatch, _FailingThenOk([err, err]))
+    backend.chat_target("system", "question", retries=1)
+    assert scnet_waits == [180, 180] and not sleeps
+    logs = capsys.readouterr().out
+    assert "SENSETIME QUOTA RECOVERED" in logs and "2/120" in logs and "SCNET" not in logs
+
+
+@pytest.mark.parametrize("host,status,message", [
+    ("api.scnet.cn", 429, "Token Plan quota has been exceeded"),
+    ("api.scnet.cn.example", 429, _SCNET_LIMIT),
+    ("token.sensetime.com", 429, _SCNET_LIMIT),
+    ("api.scnet.cn", 401, _SCNET_LIMIT),
+    ("api.scnet.cn", 403, _SCNET_LIMIT),
+])
+def test_other_responses_keep_generic_backoff(monkeypatch, scnet_waits, host, status, message):
+    backend.TARGET_CONFIG.base_url = f"https://{host}/v1"
+    monkeypatch.setattr(backend, "_rate_limit_sleep", lambda _: 15)
+    sleeps = _patch_client(monkeypatch, _FailingThenOk([_scnet_error(message, status)]))
+    backend.chat_target("system", "question", retries=2)
+    assert scnet_waits == []
+    assert sleeps == ([15] if status == 429 else [1])
+
+
+def test_scnet_exhaustion_does_not_score_bird_item(monkeypatch, scnet_waits, tmp_path):
+    from skillopt.envs.bird import rollout
+
+    model.set_target_backend("openai_compatible")
+    sleeps = _patch_client(monkeypatch, _FailingThenOk([_scnet_error()] * 2000))
+    item = dict(id="1", prompt="question", SQL="SELECT 1")
+    with pytest.raises(backend.SenseTimeQuotaExhausted) as stop:
+        rollout.run_batch([item], str(tmp_path), "skill", db_root=str(tmp_path), workers=1)
+    assert stop.value.code == 1 and backend._quota_exhausted.is_set()
+    assert sum(scnet_waits) == pytest.approx(6 * 3600) and not sleeps
+    assert (tmp_path / "results.jsonl").read_bytes() == b""
+    assert backend.get_token_summary()["_total"]["calls"] == 0

@@ -216,7 +216,7 @@ export LLM_TRACE_DIR="$RESULT_DIR/traces"  # 若不开 Trace 则 unset LLM_TRACE
 | `apicz` | `GLM-5.3-Flash-Event` | `z-ai/glm-5.3-flash` | `https://apicz.boyuerichdata.com/v1` |
 | `siliconflow` | `z-ai/glm-5.3-flash` | `zai-org/GLM-5.3-Flash` | `https://api.siliconflow.cn/v1` |
 
-仅 GLM 切到硅基流动时允许将答题和反思并发调整为正整数。其余路径保持原并发。种子、采样、Dev 检查批量、编辑倍率、超时和 token 上限等仍须沿用原配置。商汤的 6 小时额度等待仅适用于商汤端点。
+仅 GLM 切到硅基流动时允许将答题和反思并发调整为正整数。其余路径保持原并发。种子、采样、Dev 检查批量、编辑倍率、超时和 token 上限等仍须沿用原配置。
 
 下面以 BIRD RTS 25%、2× 编辑预算、seed 42 从商汤切到超算为例。假设原进程已停止且前 70 步有效，从第 71 步重做。请在 SkillOpt 仓库根目录执行，按实际断点替换目录、步号及原实验参数。括号将变量限制在本次启动。
 
@@ -247,6 +247,14 @@ export LLM_TRACE_DIR="$RESULT_DIR/traces"  # 若不开 Trace 则 unset LLM_TRACE
 ```
 
 核对新目录的 `resume.json`。例如 `scnet_migration` 记录新旧模型、并发和目标端点，不保存密钥。商汤与 APICZ 共用 DeepSeek 模型 ID，单凭旧配置无法确定原渠道，请在实验记录中保留来源。后续同渠道恢复时取消渠道开关。
+
+#### SkillOpt 超算互联网请求速率限制
+
+从头运行和续跑都自动生效，无需新开关。仅当 `openai_compatible` 请求发往 `api.scnet.cn`、HTTP 状态码为 429 且消息包含 `Request Rate Reaches Maximum Limit` 时，答题和优化器才使用以下等待策略。
+
+- 每个请求从首次命中限流起最多等待 6 小时。前 3 次等待分别在 15–30、30–60、60–120 秒内随机取值，此后为 90–180 秒。若 `Retry-After` 指定更久的等待时间（秒数或 HTTP 日期），则遵守该时间，仍受 6 小时上限约束。
+- 等待不消耗普通重试次数，只暂停受影响题目的整题计时。SQL 执行超时保持原值。恢复后重发原请求，成功响应只计一次用量和 Trace。到期仍未恢复时，当前实验以退出码 1 结束，受阻题目不计为答错。日志标记分别为 `SCNET RATE LIMIT`、`SCNET RATE RECOVERED` 和 `SCNET RATE EXHAUSTED`。
+- 其他 429（包括 `Token Plan quota has been exceeded`）仍走通用限流逻辑，等待预算由 `OPENAI_COMPATIBLE_RATE_LIMIT_MAX_WAIT_SECONDS` 控制，默认 1800 秒。商汤 400001 额度等待仍为每 180 秒一次，最多 120 轮。
 
 #### SkillCome 只扩大编辑选择预算（可选）
 

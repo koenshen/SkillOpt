@@ -25,6 +25,7 @@ it can be selected as the optimizer and/or target backend and routed through
 from __future__ import annotations
 
 import json
+import math
 import os
 import random
 import threading
@@ -33,6 +34,7 @@ from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -220,6 +222,8 @@ _QUOTA_INTERVAL = 180
 _QUOTA_MAX_WAIT = 6 * 60 * 60
 _QUOTA_ROUNDS = _QUOTA_MAX_WAIT // _QUOTA_INTERVAL
 _QUOTA_MESSAGE = "已达到使用限制或余额不足"
+_SCNET_MESSAGE = "Request Rate Reaches Maximum Limit"
+_scnet_jitter = random.SystemRandom()  # Leave seeded training and sampling RNGs untouched.
 # Each training process owns its workers. Only terminal failure wakes siblings.
 _quota_exhausted = threading.Event()
 _current_timer: ContextVar[RolloutTimer | None] = ContextVar("rollout_timer", default=None)
@@ -282,6 +286,64 @@ def _is_sensetime_quota_error(err: Exception, config: OpenAICompatibleConfig) ->
         except (AttributeError, ValueError):
             return False
     return str(code) == "400001"
+
+
+def _is_scnet_rate_limit(err: Exception) -> bool:
+    if getattr(err, "status_code", None) != 429:
+        return False
+    # The SDK may unwrap the error object or expose a plain text response.
+    detail = getattr(err, "body", None)
+    if isinstance(detail, dict):
+        detail = detail.get("error", detail)
+    if isinstance(detail, dict):
+        detail = detail.get("message")
+    return _SCNET_MESSAGE in str(detail) or _SCNET_MESSAGE in str(err)
+
+
+def _scnet_delay(err: Exception, rounds: int, now: datetime) -> float:
+    # Spread parallel retries over 15-30, 30-60, 60-120, then 90-180 seconds.
+    cap = min(30 * 2 ** min(rounds, 3), 180)
+    delay = _scnet_jitter.uniform(cap / 2, cap)
+    headers = getattr(getattr(err, "response", None), "headers", None) or {}
+    value = headers.get("Retry-After") or headers.get("retry-after")
+    if not isinstance(value, str):
+        return delay
+    try:
+        seconds = float(value)
+    except ValueError:
+        try:
+            seconds = (parsedate_to_datetime(value) - now).total_seconds()
+        except (TypeError, ValueError, OverflowError):
+            return delay
+    return max(delay, seconds) if math.isfinite(seconds) else delay
+
+
+def _exhaust_scnet(stage: str) -> None:
+    _quota_exhausted.set()
+    print(
+        f"[{datetime.now().astimezone():%F %T}] [SCNET RATE EXHAUSTED] Stage: {stage} "
+        f"Error: 429 {_SCNET_MESSAGE}. Terminating current experiment.",
+        flush=True,
+    )
+    raise SenseTimeQuotaExhausted(1) from None
+
+
+def _wait_for_scnet(stage: str, first_hit: float, rounds: int, err: Exception) -> None:
+    remaining = _QUOTA_MAX_WAIT - (time.monotonic() - first_hit)
+    if remaining <= 0:
+        _exhaust_scnet(stage)
+
+    now = datetime.now().astimezone()
+    delay = min(_scnet_delay(err, rounds, now), remaining)
+    next_retry = "none (deadline)" if delay >= remaining else (now + timedelta(seconds=delay)).strftime("%F %T")
+    print(
+        f"[{now:%F %T}] [SCNET RATE LIMIT] Stage: {stage} Error: 429 {_SCNET_MESSAGE}\n"
+        f"Retry round: {rounds + 1}\nNext retry: {next_retry}\n"
+        f"Deadline: {now + timedelta(seconds=remaining):%F %T}",
+        flush=True,
+    )
+    if _quota_exhausted.wait(delay):
+        raise SenseTimeQuotaExhausted(1) from None
 
 
 def _wait_for_quota(stage: str, first_hit: float, rounds: int) -> None:
@@ -384,10 +446,14 @@ def _chat_messages_impl(
     quota_start = None
     quota_rounds = 0
     quota_waited = 0.0
+    host = urlsplit(config.base_url).hostname
+    scnet = host == "api.scnet.cn"
     while attempt < retries:
-        if _quota_exhausted.is_set() and urlsplit(config.base_url).hostname == "token.sensetime.com":
+        if _quota_exhausted.is_set() and (scnet or host == "token.sensetime.com"):
             raise SenseTimeQuotaExhausted(1)
         request_start = time.monotonic()
+        if scnet and quota_start is not None and request_start - quota_start >= _QUOTA_MAX_WAIT:
+            _exhaust_scnet(stage)
         try:
             resp = client.chat.completions.create(**kwargs)
             choices = getattr(resp, "choices", None) or []
@@ -405,13 +471,16 @@ def _chat_messages_impl(
             )
             result = compat_message_from_chat_message(message) if return_message else text
         except Exception as e:  # noqa: BLE001
-            if _is_sensetime_quota_error(e, config):
+            if _is_sensetime_quota_error(e, config) or (scnet and _is_scnet_rate_limit(e)):
                 wait_start = time.monotonic()
                 if quota_start is None:
                     quota_start = wait_start
                 timer = _current_timer.get()
                 with timer.pause(request_start) if timer is not None else nullcontext():
-                    _wait_for_quota(stage, quota_start, quota_rounds)
+                    if scnet:
+                        _wait_for_scnet(stage, quota_start, quota_rounds, e)
+                    else:
+                        _wait_for_quota(stage, quota_start, quota_rounds)
                 quota_waited += time.monotonic() - wait_start
                 quota_rounds += 1
                 continue
@@ -430,9 +499,11 @@ def _chat_messages_impl(
                 _append_step_usage(usage_destination, stage, usage_info)
             if quota_start is not None:
                 elapsed = timedelta(seconds=round(quota_waited))
+                label = "SCNET RATE" if scnet else "SENSETIME QUOTA"
+                round_suffix = "" if scnet else f"/{_QUOTA_ROUNDS}"
                 print(
-                    f"[{datetime.now():%F %T}] [SENSETIME QUOTA RECOVERED] Stage: {stage} "
-                    f"Retry rounds: {quota_rounds}/{_QUOTA_ROUNDS} Total wait: {elapsed}",
+                    f"[{datetime.now():%F %T}] [{label} RECOVERED] Stage: {stage} "
+                    f"Retry rounds: {quota_rounds}{round_suffix} Total wait: {elapsed}",
                     flush=True,
                 )
             if trace_dir:
