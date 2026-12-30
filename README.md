@@ -190,7 +190,7 @@ export RESULT_DIR="/absolute/path/to/new_run"
 export LLM_TRACE_DIR="$RESULT_DIR/traces"  # 若不开 Trace 则 unset LLM_TRACE_DIR
 ```
 
-沿用原来单组训练的命令，将 `env.out_root` 指向 `"$RESULT_DIR"`。输出目录必须与旧目录分开且为空，允许启动器预先写入 `run.log` 和 `commit.txt`。同渠道续跑时执行 `unset SKILLOPT_RESUME_CHANNEL`，保持模型、数据集、种子、采样、并发、超时及 token 上限等设置一致。请勿把恢复变量用于批量启动。从头运行前执行 `unset SKILLOPT_RESUME_FROM SKILLOPT_RESUME_STEP SKILLOPT_RESUME_CHANNEL`。
+沿用原来单组训练的命令，将 `env.out_root` 指向 `"$RESULT_DIR"`。输出目录必须与旧目录分开且为空，允许启动器预先写入 `run.log` 和 `commit.txt`。同渠道且模型 ID 不变时执行 `unset SKILLOPT_RESUME_CHANNEL`，保持模型、数据集、种子、采样、并发、超时及 token 上限等设置一致。请勿把恢复变量用于批量启动。从头运行前执行 `unset SKILLOPT_RESUME_FROM SKILLOPT_RESUME_STEP SKILLOPT_RESUME_CHANNEL`。
 
 - 支持 SearchQA 系列（含 TriviaQA）和 BIRD 的常规 patch 更新、固定学习率控制（含 cosine 调度）、ESV 和训练采样。暂不支持训练级早停、Skill-aware 反思及带验证门控的慢更新。
 - 跨服务器恢复标准 TriviaQA 实验时，可将 `env.split_dir` 改为新机器的 `triviaqa_split` 路径，无需额外开关。新旧目录都须名为 `triviaqa_split`，且新目录下 train、val、test 实际加载的 `items.json` 必须全部通过[仓库清单](data/triviaqa_id_split/split_manifest.json)的 SHA-256 校验。程序不读取旧数据目录，请确认原实验使用了该标准划分。
@@ -203,7 +203,7 @@ export LLM_TRACE_DIR="$RESULT_DIR/traces"  # 若不开 Trace 则 unset LLM_TRACE
 - **论文统计**使用最后一次恢复完成后的 `summary.json` 顶层字段 `step_train_dev_tokens`。它已合并保留步骤与重跑步骤的输入、输出 token，包含步内优化和 Dev，不包含初始评估、轮末更新或 Test。有逐请求记录时会计入迟到回执。旧 Trace 可能含有被废弃步骤的请求，直接累加各段 Trace 会把这些请求也算进去。实际费用另计。
 - `token_summary` 和 `total_wall_time_s` 只描述本次进程。
 
-#### SkillOpt 跨渠道断点续跑（可选）
+#### SkillOpt 跨渠道或切换超算 GLM 模型 ID 续跑（可选）
 
 在上述断点目录和步号之外，用 `SKILLOPT_RESUME_CHANNEL` 选择一个目标渠道。空值、未知渠道或缺少断点参数会报错。答题和优化器都须使用 `openai_compatible`，旧模型 ID 必须一致。按下表同时设置两个角色的新模型、目标地址和密钥。程序会核对实际请求配置，渠道开关不会代填这些参数。
 
@@ -213,10 +213,21 @@ export LLM_TRACE_DIR="$RESULT_DIR/traces"  # 若不开 Trace 则 unset LLM_TRACE
 | `sensetime` | 上述两个超算 DeepSeek ID 之一或 APICZ 的同名 DeepSeek | `deepseek-v4.1-flash-1017` | `https://token.sensetime.com/api/v1` |
 | `apicz` | 上述两个超算 DeepSeek ID 之一或商汤的同名 DeepSeek | `deepseek-v4.1-flash-1017` | `https://apicz.boyuerichdata.com/v1` |
 | `scnet` | `z-ai/glm-5.3-flash` | `GLM-5.3-Flash` 或 `GLM-5.3-Flash-Event` | `https://api.scnet.cn/api/llm/v1` |
+| `scnet` | `GLM-5.3-Flash` | `GLM-5.3-Flash-Event`（也支持反向切换） | `https://api.scnet.cn/api/llm/v1` |
 | `apicz` | `GLM-5.3-Flash` 或 `GLM-5.3-Flash-Event` | `z-ai/glm-5.3-flash` | `https://apicz.boyuerichdata.com/v1` |
 | `siliconflow` | `z-ai/glm-5.3-flash` | `zai-org/GLM-5.3-Flash` | `https://api.siliconflow.cn/v1` |
 
-切换到超算互联网时，沿用 `SKILLOPT_RESUME_CHANNEL=scnet`，将 `OPENAI_COMPATIBLE_MODEL` 设为量包支持的完整 ID，严格区分大小写。每段内答题与优化器的 ID 必须完全相同。带与不带 `-Event` 的 ID 仅在上表的跨渠道校验中兼容，请求和 `resume.json` 保留实际 ID。同渠道续跑仍须沿用原 ID。
+切换到超算互联网时，沿用 `SKILLOPT_RESUME_CHANNEL=scnet`，将 `OPENAI_COMPATIBLE_MODEL` 设为量包支持的完整 ID，严格区分大小写。每段内答题与优化器的 ID 必须完全相同。请求和 `resume.json` 保留实际 ID。
+
+在超算互联网内更换 GLM 量包时，`SKILLOPT_RESUME_FROM` 指向最近一段超算结果目录，`SKILLOPT_RESUME_STEP` 填需要重做的第一步。若从 `GLM-5.3-Flash` 切到 Event 版，在原单组命令中设置以下变量，两个角色均使用新 ID 和对应密钥。
+
+```bash
+export SKILLOPT_RESUME_CHANNEL=scnet
+export OPENAI_COMPATIBLE_BASE_URL="https://api.scnet.cn/api/llm/v1"
+export OPENAI_COMPATIBLE_MODEL="GLM-5.3-Flash-Event"
+```
+
+反向切换时把模型名改为 `GLM-5.3-Flash`。同渠道切换仅限上述两个 GLM ID 互换。只换密钥、模型 ID 不变时，仍须取消渠道开关。
 
 仅 GLM 切到硅基流动时允许将答题和反思并发调整为正整数。其余路径保持原并发。种子、采样、Dev 检查批量、编辑倍率、超时和 token 上限等仍须沿用原配置。
 
@@ -248,7 +259,7 @@ export LLM_TRACE_DIR="$RESULT_DIR/traces"  # 若不开 Trace 则 unset LLM_TRACE
 )
 ```
 
-核对新目录的 `resume.json`。例如 `scnet_migration` 记录新旧模型、并发和目标端点，不保存密钥。商汤与 APICZ 共用 DeepSeek 模型 ID，单凭旧配置无法确定原渠道，请在实验记录中保留来源。后续同渠道恢复时取消渠道开关。
+核对新目录的 `resume.json`。例如 `scnet_migration` 记录新旧模型、并发和目标端点，不保存密钥。商汤与 APICZ 共用 DeepSeek 模型 ID，单凭旧配置无法确定原渠道，请在实验记录中保留来源。后续同渠道且模型 ID 不变时取消渠道开关。
 
 #### SkillOpt 超算互联网请求速率限制
 
@@ -279,11 +290,11 @@ export LLM_TRACE_DIR="$RESULT_DIR/traces"  # 若不开 Trace 则 unset LLM_TRACE
 - 恢复会重建采样器、双重记忆、编辑预算和验证历史。新旧 Trace 分段保存，按 `resume.json` 的 `source` 和 `first_redone_step` 追溯。旧实验没有累计快照时，须保留原始 Trace 和文件时间戳，迟到回执可能造成边界误差。续跑后保留 `resume_usage/`，供再次恢复。
 - **论文统计**读取新目录 `phase_token_usage.json` 的 `train_dev`，已包含保留步骤的消耗，请勿再加旧目录。`summary.json` 的 `token_summary` 包含有效历史和本次调用，`segment_token_summary` 与耗时只覆盖本次进程。
 
-#### SkillCome 跨渠道断点续跑（可选）
+#### SkillCome 跨渠道或切换超算 GLM 模型 ID 续跑（可选）
 
 先确认原进程已停止，再按 [SkillCome README](https://github.com/koenshen/SkillCome/blob/main/README.md) 第 3 节在当前 Bash 终端重新定义 `run_skillcome`。SkillCome 支持上表的渠道路径，使用自己的 `SKILLCOME_RESUME_CHANNEL`。DeepSeek 的商汤、超算互联网与 APICZ 切换示例见该 README 第 5.1 节。下面两个 GLM 示例要求答题端和优化器原先都使用 `z-ai/glm-5.3-flash`。将 `SKILLCOME_RESUME_FROM` 替换为该组旧结果目录，`SKILLCOME_RESUME_STEP` 填首次受影响、需要重新采样的步号。
 
-用 `SKILLCOME_RESUME_CHANNEL` 选择一个目标渠道。若当前终端设置过旧开关，先执行 `unset SKILLCOME_RESUME_SILICONFLOW`。普通续跑或从迁移后的新目录继续同渠道续跑时，执行 `unset SKILLCOME_RESUME_CHANNEL`，不要赋空值。
+用 `SKILLCOME_RESUME_CHANNEL` 选择一个目标渠道。若当前终端设置过旧开关，先执行 `unset SKILLCOME_RESUME_SILICONFLOW`。同渠道且模型 ID 不变时执行 `unset SKILLCOME_RESUME_CHANNEL`，不要赋空值。
 
 | 目标渠道 | `SKILLCOME_RESUME_CHANNEL` | 答题和优化器的新模型 ID | 答题和反思并发 |
 |---|---|---|---|
@@ -353,9 +364,11 @@ export LLM_TRACE_DIR="$RESULT_DIR/traces"  # 若不开 Trace 则 unset LLM_TRACE
 | RTS 25% | 4 | 24 | `run_skillcome bird rts025 44` |
 | RTS 50% | 2 | 24 | `run_skillcome bird rts050 44` |
 
-##### 核对跨渠道恢复记录
+若源目录已经在超算互联网，且要在 `GLM-5.3-Flash` 和 `GLM-5.3-Flash-Event` 之间切换，沿用上面的超算示例，将恢复目录和步号改为该段实际值，设置 `SKILLCOME_RESUME_CHANNEL=scnet` 和目标模型 ID。将可选来源声明改为 `SKILLCOME_RESUME_SOURCE_CHANNEL=scnet` 或执行 `unset SKILLCOME_RESUME_SOURCE_CHANNEL`，不能沿用 `apicz`。
 
-- 在新目录的 `resume.json` 中核对 `source`、`first_redone_step` 和 `retained_steps`。对应的 `siliconflow_migration` 或 `scnet_migration` 会记录迁移前后的模型、并发和目标端点，不记录密钥。`SKILLCOME_RESUME_SOURCE_CHANNEL=apicz` 可选，仅用于声明原渠道。
+##### 核对迁移记录
+
+- 在新目录的 `resume.json` 中核对 `source`、`first_redone_step` 和 `retained_steps`。对应的 `siliconflow_migration` 或 `scnet_migration` 会记录迁移前后的模型、并发和目标端点，不记录密钥。`SKILLCOME_RESUME_SOURCE_CHANNEL` 可选，用于声明原渠道。
 - 保留旧目录、Trace 和原始时间戳。新 Trace 分段保存，历史用量按上节口径累计。渠道和并发变化可能影响输出、延迟及超时率。
 
 #### SkillCome 首轮完成后并行采样（可选）

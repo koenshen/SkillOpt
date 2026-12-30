@@ -54,6 +54,11 @@ def _channel_migration(old: dict, cfg: dict, channel: str) -> dict:
     else:
         _require(channel in _GLM_DESTINATIONS, f"unsupported GLM migration to {channel}")
         source_channel = "scnet" if channel == "apicz" else "apicz"
+        if channel == "scnet" and (source, cfg.get("target_model")) in (
+            ("GLM-5.3-Flash", "GLM-5.3-Flash-Event"),
+            ("GLM-5.3-Flash-Event", "GLM-5.3-Flash"),
+        ):
+            source_channel = "scnet"
         _require(source_key == _GLM_DESTINATIONS[source_channel][0],
                  f"unsupported {channel} migration for target_model")
         expected, endpoint = _GLM_DESTINATIONS[channel]

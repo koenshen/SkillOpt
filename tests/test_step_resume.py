@@ -91,6 +91,8 @@ def migration_setup(tmp_path, patch, source, target, channel, endpoint):
     (GLM_SCNET, GLM, "apicz", APICZ),
     (GLM, GLM_EVENT, "scnet", SCNET),
     (GLM_EVENT, GLM, "apicz", APICZ),
+    (GLM_SCNET, GLM_EVENT, "scnet", SCNET),
+    (GLM_EVENT, GLM_SCNET, "scnet", SCNET),
     (GLM, GLM_SF, "siliconflow", SILICONFLOW),
 ])
 def test_channel_resume(tmp_path, monkeypatch, source, target, channel, endpoint):
@@ -139,6 +141,28 @@ def test_scnet_aliases_only_apply_to_channel_matching(tmp_path, monkeypatch, sou
     monkeypatch.delenv("SKILLOPT_RESUME_CHANNEL")
     with pytest.raises(ValueError, match="configuration mismatch"):
         Rollback.from_env(out).prepare(dict(cfg, target_model=event, optimizer_model=event), "", [])
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("source,target", [(GLM_SCNET, GLM_EVENT), (GLM_EVENT, GLM_SCNET)])
+def test_scnet_glm_switch_is_explicit_and_strict(tmp_path, monkeypatch, source, target):
+    cfg = migration_setup(tmp_path, monkeypatch, source, target, "scnet", SCNET)
+    out = tmp_path / "new"
+    with monkeypatch.context() as patch:
+        patch.delenv("SKILLOPT_RESUME_CHANNEL")
+        with pytest.raises(ValueError, match="configuration mismatch"):
+            Rollback.from_env(out).prepare(cfg, "", [])
+
+    rollback = Rollback.from_env(out)
+    with pytest.raises(ValueError, match="unsupported scnet migration for target_model"):
+        rollback.prepare(dict(cfg, target_model=source, optimizer_model=source), "", [])
+    with pytest.raises(ValueError, match="optimizer_model"):
+        rollback.prepare(dict(cfg, optimizer_model=source), "", [])
+    with pytest.raises(ValueError, match="workers"):
+        rollback.prepare(dict(cfg, workers=24), "", [])
+    monkeypatch.setattr(backend.TARGET_CONFIG, "base_url", APICZ)
+    with pytest.raises(ValueError, match="endpoint or deployment for target"):
+        rollback.prepare(cfg, "", [])
     assert not out.exists()
 
 
@@ -344,6 +368,8 @@ def test_sampled_prefix_uses_late_receipt_once(tmp_path, monkeypatch):
 @pytest.mark.parametrize("source,target,channel,endpoint", [
     (DS, DS_SCNET, "scnet", SCNET),
     (GLM, GLM_SCNET, "scnet", SCNET),
+    (GLM_SCNET, GLM_EVENT, "scnet", SCNET),
+    (GLM_EVENT, GLM_SCNET, "scnet", SCNET),
     (DS_EVENT, DS, "apicz", APICZ),
 ])
 def test_migrated_bird_checkpoint_initializes_fixed_sampler(tmp_path, monkeypatch, source, target, channel, endpoint):
