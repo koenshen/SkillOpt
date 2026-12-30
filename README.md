@@ -209,12 +209,14 @@ export LLM_TRACE_DIR="$RESULT_DIR/traces"  # 若不开 Trace 则 unset LLM_TRACE
 
 | 目标渠道 | 原模型 ID | 新模型 ID | `OPENAI_COMPATIBLE_BASE_URL` |
 |---|---|---|---|
-| `scnet` | `deepseek-v4.1-flash-1017` | `DeepSeek-V4.1-Flash-1017-Event` | `https://api.scnet.cn/api/llm/v1` |
-| `sensetime` | 超算的 Event 版或 APICZ 的同名 DeepSeek | `deepseek-v4.1-flash-1017` | `https://token.sensetime.com/api/v1` |
-| `apicz` | 超算的 Event 版或商汤的同名 DeepSeek | `deepseek-v4.1-flash-1017` | `https://apicz.boyuerichdata.com/v1` |
-| `scnet` | `z-ai/glm-5.3-flash` | `GLM-5.3-Flash-Event` | `https://api.scnet.cn/api/llm/v1` |
-| `apicz` | `GLM-5.3-Flash-Event` | `z-ai/glm-5.3-flash` | `https://apicz.boyuerichdata.com/v1` |
+| `scnet` | `deepseek-v4.1-flash-1017` | `DeepSeek-V4.1-Flash-1017` 或 `DeepSeek-V4.1-Flash-1017-Event` | `https://api.scnet.cn/api/llm/v1` |
+| `sensetime` | 上述两个超算 DeepSeek ID 之一或 APICZ 的同名 DeepSeek | `deepseek-v4.1-flash-1017` | `https://token.sensetime.com/api/v1` |
+| `apicz` | 上述两个超算 DeepSeek ID 之一或商汤的同名 DeepSeek | `deepseek-v4.1-flash-1017` | `https://apicz.boyuerichdata.com/v1` |
+| `scnet` | `z-ai/glm-5.3-flash` | `GLM-5.3-Flash` 或 `GLM-5.3-Flash-Event` | `https://api.scnet.cn/api/llm/v1` |
+| `apicz` | `GLM-5.3-Flash` 或 `GLM-5.3-Flash-Event` | `z-ai/glm-5.3-flash` | `https://apicz.boyuerichdata.com/v1` |
 | `siliconflow` | `z-ai/glm-5.3-flash` | `zai-org/GLM-5.3-Flash` | `https://api.siliconflow.cn/v1` |
+
+切换到超算互联网时，沿用 `SKILLOPT_RESUME_CHANNEL=scnet`，将 `OPENAI_COMPATIBLE_MODEL` 设为量包支持的完整 ID，严格区分大小写。每段内答题与优化器的 ID 必须完全相同。带与不带 `-Event` 的 ID 仅在上表的跨渠道校验中兼容，请求和 `resume.json` 保留实际 ID。同渠道续跑仍须沿用原 ID。
 
 仅 GLM 切到硅基流动时允许将答题和反思并发调整为正整数。其余路径保持原并发。种子、采样、Dev 检查批量、编辑倍率、超时和 token 上限等仍须沿用原配置。
 
@@ -226,7 +228,7 @@ export LLM_TRACE_DIR="$RESULT_DIR/traces"  # 若不开 Trace 则 unset LLM_TRACE
   export SKILLOPT_RESUME_STEP=71
   export SKILLOPT_RESUME_CHANNEL=scnet
   export OPENAI_COMPATIBLE_BASE_URL="https://api.scnet.cn/api/llm/v1"
-  export OPENAI_COMPATIBLE_MODEL="DeepSeek-V4.1-Flash-1017-Event"
+  export OPENAI_COMPATIBLE_MODEL="DeepSeek-V4.1-Flash-1017"
   unset OPTIMIZER_OPENAI_COMPATIBLE_{BASE_URL,MODEL,API_KEY} TARGET_OPENAI_COMPATIBLE_{BASE_URL,MODEL,API_KEY}
   read -rsp 'SCNet API key: ' OPENAI_COMPATIBLE_API_KEY || exit 1
   echo
@@ -286,7 +288,7 @@ export LLM_TRACE_DIR="$RESULT_DIR/traces"  # 若不开 Trace 则 unset LLM_TRACE
 | 目标渠道 | `SKILLCOME_RESUME_CHANNEL` | 答题和优化器的新模型 ID | 答题和反思并发 |
 |---|---|---|---|
 | 硅基流动 | `siliconflow` | `zai-org/GLM-5.3-Flash` | 可调整为正整数 |
-| 超算互联网 | `scnet` | `GLM-5.3-Flash-Event` | 两项均须与原配置一致 |
+| 超算互联网 | `scnet` | `GLM-5.3-Flash` 或 `GLM-5.3-Flash-Event` | 两项均须与原配置一致 |
 
 两个角色必须同时切换到对应模型和端点。数据路径、种子、采样策略、Dev 早停检查批量、编辑预算、超时和 token 上限等沿用原配置。下列示例均启用并行采样和完整 Trace，括号内的设置仅对本次启动生效。
 
@@ -316,7 +318,7 @@ export LLM_TRACE_DIR="$RESULT_DIR/traces"  # 若不开 Trace 则 unset LLM_TRACE
 
 ##### 超算互联网（SCNet）
 
-使用支持 `GLM-5.3-Flash-Event` 且允许批量 API 调用的量包。以下示例对应 BIRD Original、seed 44，保留前 3 步，从第 4 步重新采样。示例采用 `/data` 目录布局，答题和反思并发均为 24，BIRD 的 SQL 超时由启动函数设为 300 秒。
+按量包支持的 ID 设置 `OPENAI_COMPATIBLE_MODEL`，旧版量包可继续使用 `GLM-5.3-Flash-Event`。以下示例对应 BIRD Original、seed 44，保留前 3 步，从第 4 步重新采样。示例采用 `/data` 目录布局，答题和反思并发均为 24，BIRD 的 SQL 超时由启动函数设为 300 秒。
 
 ```bash
 (
@@ -325,7 +327,7 @@ export LLM_TRACE_DIR="$RESULT_DIR/traces"  # 若不开 Trace 则 unset LLM_TRACE
   export SKILLCOME_RESUME_CHANNEL=scnet
   export SKILLCOME_RESUME_SOURCE_CHANNEL=apicz
   export OPENAI_COMPATIBLE_BASE_URL="https://api.scnet.cn/api/llm/v1"
-  export OPENAI_COMPATIBLE_MODEL="GLM-5.3-Flash-Event"
+  export OPENAI_COMPATIBLE_MODEL="GLM-5.3-Flash"
   read -rsp 'SCNet API key: ' OPENAI_COMPATIBLE_API_KEY || exit 1
   echo
   export OPENAI_COMPATIBLE_API_KEY

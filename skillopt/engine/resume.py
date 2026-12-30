@@ -25,6 +25,11 @@ _DEEPSEEK_DESTINATIONS = {
     "apicz": ("deepseek-v4.1-flash-1017", "https://apicz.boyuerichdata.com/v1"),
     "scnet": ("DeepSeek-V4.1-Flash-1017-Event", "https://api.scnet.cn/api/llm/v1"),
 }
+# Lookup only. Keep the exact model IDs for both clients and the migration record.
+_SCNET_MODEL_ALIASES = {
+    "GLM-5.3-Flash": _GLM_DESTINATIONS["scnet"][0],
+    "DeepSeek-V4.1-Flash-1017": _DEEPSEEK_DESTINATIONS["scnet"][0],
+}
 
 
 def _read(path: Path) -> dict | list:
@@ -39,17 +44,23 @@ def _require(ok: bool, message: str) -> None:
 def _channel_migration(old: dict, cfg: dict, channel: str) -> dict:
     """Check both resolved clients. Old runs may have no persisted source URL."""
     source = old.get("target_model")
+    source_key = _SCNET_MODEL_ALIASES.get(source, source)
     # APICZ and SenseTime share a model ID, so either may be the old endpoint.
-    sources = {name for name, (model, _) in _DEEPSEEK_DESTINATIONS.items() if model == source}
+    sources = {name for name, (model, _) in _DEEPSEEK_DESTINATIONS.items() if model == source_key}
     if sources:
         _require(channel in _DEEPSEEK_DESTINATIONS and bool(sources - {channel}),
                  f"unsupported DeepSeek migration to {channel}")
-        target, endpoint = _DEEPSEEK_DESTINATIONS[channel]
+        expected, endpoint = _DEEPSEEK_DESTINATIONS[channel]
     else:
         _require(channel in _GLM_DESTINATIONS, f"unsupported GLM migration to {channel}")
-        source = _GLM_DESTINATIONS["scnet" if channel == "apicz" else "apicz"][0]
-        target, endpoint = _GLM_DESTINATIONS[channel]
+        source_channel = "scnet" if channel == "apicz" else "apicz"
+        _require(source_key == _GLM_DESTINATIONS[source_channel][0],
+                 f"unsupported {channel} migration for target_model")
+        expected, endpoint = _GLM_DESTINATIONS[channel]
 
+    target = cfg.get("target_model")
+    _require(_SCNET_MODEL_ALIASES.get(target, target) == expected,
+             f"unsupported {channel} migration for target_model")
     for role in ("target", "optimizer"):
         field = f"{role}_model"
         _require(old.get(field) == source and cfg.get(field) == target,

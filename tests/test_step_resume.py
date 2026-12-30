@@ -48,8 +48,10 @@ def enable(patch, source, step):
 
 
 DS = "deepseek-v4.1-flash-1017"
+DS_SCNET = "DeepSeek-V4.1-Flash-1017"
 DS_EVENT = "DeepSeek-V4.1-Flash-1017-Event"
 GLM = "z-ai/glm-5.3-flash"
+GLM_SCNET = "GLM-5.3-Flash"
 GLM_EVENT = "GLM-5.3-Flash-Event"
 GLM_SF = "zai-org/GLM-5.3-Flash"
 SCNET = "https://api.scnet.cn/api/llm/v1"
@@ -77,11 +79,16 @@ def migration_setup(tmp_path, patch, source, target, channel, endpoint):
 
 
 @pytest.mark.parametrize("source,target,channel,endpoint", [
+    (DS, DS_SCNET, "scnet", SCNET),
+    (DS_SCNET, DS, "sensetime", SENSETIME),
+    (DS_SCNET, DS, "apicz", APICZ),
     (DS, DS_EVENT, "scnet", SCNET),
     (DS_EVENT, DS, "sensetime", SENSETIME),
     (DS_EVENT, DS, "apicz", APICZ),
     (DS, DS, "sensetime", SENSETIME),
     (DS, DS, "apicz", APICZ),
+    (GLM, GLM_SCNET, "scnet", SCNET),
+    (GLM_SCNET, GLM, "apicz", APICZ),
     (GLM, GLM_EVENT, "scnet", SCNET),
     (GLM_EVENT, GLM, "apicz", APICZ),
     (GLM, GLM_SF, "siliconflow", SILICONFLOW),
@@ -101,6 +108,38 @@ def test_channel_resume(tmp_path, monkeypatch, source, target, channel, endpoint
     assert audit["destination_endpoint"] == endpoint
     assert audit["source"] == dict(target_model=source, optimizer_model=source, workers=2, analyst_workers=2)
     assert audit["destination"] == {key: cfg[key] for key in audit["source"]}
+
+
+@pytest.mark.parametrize("source,plain,event", [(DS, DS_SCNET, DS_EVENT), (GLM, GLM_SCNET, GLM_EVENT)])
+def test_scnet_aliases_only_apply_to_channel_matching(tmp_path, monkeypatch, source, plain, event):
+    cfg = migration_setup(tmp_path, monkeypatch, source, plain, "scnet", SCNET)
+    out = tmp_path / "new"
+    rollback = Rollback.from_env(out)
+    with pytest.raises(ValueError, match="optimizer_model"):
+        rollback.prepare(dict(cfg, optimizer_model=event), "", [])
+    with pytest.raises(ValueError, match="workers"):
+        rollback.prepare(dict(cfg, workers=24), "", [])
+    for attr, value in (("base_url", APICZ), ("deployment", event)):
+        with monkeypatch.context() as patch, pytest.raises(ValueError, match="endpoint or deployment for optimizer"):
+            patch.setattr(backend.OPTIMIZER_CONFIG, attr, value)
+            rollback.prepare(cfg, "", [])
+    for invalid in (plain + "-Other", plain + "-event", GLM_SCNET if source == DS else DS_SCNET):
+        with pytest.raises(ValueError, match="target_model"):
+            rollback.prepare(dict(cfg, target_model=invalid, optimizer_model=invalid), "", [])
+
+    # The two aliases cannot be mixed in a source checkpoint or silently swapped on a normal resume.
+    old = dict(cfg, target_model=plain, optimizer_model=event)
+    monkeypatch.setattr(resume, "_read", lambda path: old)
+    monkeypatch.setenv("SKILLOPT_RESUME_CHANNEL", "apicz")
+    with pytest.raises(ValueError, match="optimizer_model"):
+        monkeypatch.setattr(backend.TARGET_CONFIG, "base_url", APICZ)
+        monkeypatch.setattr(backend.TARGET_CONFIG, "deployment", source)
+        Rollback.from_env(out).prepare(dict(cfg, target_model=source, optimizer_model=source), "", [])
+    old["optimizer_model"] = plain
+    monkeypatch.delenv("SKILLOPT_RESUME_CHANNEL")
+    with pytest.raises(ValueError, match="configuration mismatch"):
+        Rollback.from_env(out).prepare(dict(cfg, target_model=event, optimizer_model=event), "", [])
+    assert not out.exists()
 
 
 def test_channel_never_starts_fresh(tmp_path, monkeypatch):
