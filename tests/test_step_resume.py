@@ -339,3 +339,40 @@ def test_sampled_prefix_uses_late_receipt_once(tmp_path, monkeypatch):
     assert info["retained_step_tokens"] == {"prompt_tokens": 26, "completion_tokens": 3}
     assert history[0]["tokens_selection_eval"]["rollout"]["calls"] == 2
     assert not (out / "steps/step_0002").exists()
+
+
+@pytest.mark.parametrize("source,target,channel,endpoint", [
+    (DS, DS_SCNET, "scnet", SCNET),
+    (GLM, GLM_SCNET, "scnet", SCNET),
+    (DS_EVENT, DS, "apicz", APICZ),
+])
+def test_migrated_bird_checkpoint_initializes_fixed_sampler(tmp_path, monkeypatch, source, target, channel, endpoint):
+    from skillopt.engine.train_sampling import TrainItemSampler
+
+    cfg = migration_setup(tmp_path, monkeypatch, source, target, channel, endpoint)
+    cfg.update(env="bird", sampling_mode="fixed_random", fixed_keep_ratio=0.25)
+    old = dict(cfg, target_model=source, optimizer_model=source, out_root=str(tmp_path / "old"))
+    rollback = Rollback.from_env(cfg["out_root"])
+    (rollback.source / "config.json").write_text(json.dumps(old))
+    # Use the real sampler to generate the original manifest before replay.
+    original = tmp_path / "original_sampler"
+    TrainItemSampler(old, original)
+    manifest = rollback.source / "training_sampling.json"
+    saved = (original / manifest.name).read_bytes()
+    dev = [{"id": f"q{i}"} for i in range(N_ITEMS)]
+    monkeypatch.setenv("SKILLOPT_RESUME_STEP", "1")
+    rollback = Rollback.from_env(cfg["out_root"])
+    manifest.write_text(json.dumps(dict(json.loads(saved), optimizer_model="unrelated")))
+    with pytest.raises(ValueError, match="sampling manifest model mismatch"):
+        rollback.prepare(cfg, "", dev)
+    assert not rollback.target.exists()
+    manifest.write_bytes(saved)
+    history, _, _, _ = rollback.prepare(cfg, "", dev)
+    sampler = TrainItemSampler(cfg, rollback.target)
+    sampler.restore(history, 0)
+    assert manifest.read_bytes() == saved
+    assert json.loads((rollback.target / manifest.name).read_text()) == dict(
+        json.loads(saved), target_model=target, optimizer_model=target,
+    )
+    with pytest.raises(ValueError, match="Conflicting training sampling record"):
+        TrainItemSampler(dict(cfg, fixed_keep_ratio=0.5), rollback.target)

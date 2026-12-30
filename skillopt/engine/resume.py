@@ -200,9 +200,17 @@ class Rollback:
         origin = best_origin = "initial_skill"
         best_step = updates = 0
         sampled = cfg.get("sampling_mode", "all") != "all"
+        migrated_manifest = None
         if sampled:
             manifest = _read(retain("training_sampling.json"))
             _require(manifest["mode"] == cfg["sampling_mode"], "sampling mode mismatch")
+            if migration and manifest["mode"] == "fixed_random":
+                # TrainItemSampler checks the full manifest, including both model IDs.
+                # Only the new segment changes identities. Never alter the source or paired runs.
+                fields = ("target_model", "optimizer_model")
+                _require(all(manifest.get(k) == old[k] for k in fields), "sampling manifest model mismatch")
+                if any(old[k] != cfg[k] for k in fields):
+                    migrated_manifest = {**manifest, **{k: cfg[k] for k in fields}}
         receipts = sampled and cfg["optimizer_backend"] == cfg["target_backend"] == "openai_compatible"
 
         metrics = {"tokens", "tokens_selection_eval"} if receipts else set()
@@ -282,6 +290,10 @@ class Rollback:
         for relative in files:
             path = dst / relative
             path.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(src / relative, path)
+            if relative == "training_sampling.json" and migrated_manifest is not None:
+                with path.open("x", encoding="utf-8") as f:
+                    json.dump(migrated_manifest, f, indent=2, allow_nan=False)
+            else:
+                shutil.copyfile(src / relative, path)
         (dst / "best_skill.md").write_text(best, encoding="utf-8")
         return history, state, cache, info
